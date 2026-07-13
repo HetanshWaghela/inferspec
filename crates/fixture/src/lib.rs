@@ -546,27 +546,8 @@ fn copy_and_digest<R: Read, W: Write>(
     Ok((byte_length, digest))
 }
 
-fn digest_reader<R: Read>(mut reader: R) -> Result<(u64, BlobDigest), BundleError> {
-    let mut hasher = blake3::Hasher::new();
-    let mut byte_length = 0_u64;
-    let mut buffer = vec![0_u8; COPY_BUFFER_BYTES];
-    loop {
-        let read = reader.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-        let read = u64::try_from(read)
-            .map_err(|_| BundleError::Manifest("file length overflow".to_owned()))?;
-        byte_length = byte_length
-            .checked_add(read)
-            .ok_or_else(|| BundleError::Manifest("file length overflow".to_owned()))?;
-    }
-    let digest =
-        hasher.finalize().to_hex().as_str().parse().map_err(|_| {
-            BundleError::Manifest("BLAKE3 produced a noncanonical digest".to_owned())
-        })?;
-    Ok((byte_length, digest))
+fn digest_reader<R: Read>(reader: R) -> Result<(u64, BlobDigest), BundleError> {
+    copy_and_digest(reader, io::sink())
 }
 
 fn compute_fixture_id(entries: &[FileEntry]) -> Result<FixtureId, BundleError> {
