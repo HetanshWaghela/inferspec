@@ -144,6 +144,14 @@ version = "0.1.0"
 [[package]]
 name = "inferspec-fixture"
 version = "0.1.0"
+dependencies = [
+ "blake3",
+ "inferspec-schema",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
 
 [[package]]
 name = "inferspec-gen"
