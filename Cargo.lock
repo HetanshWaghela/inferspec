@@ -199,6 +199,12 @@ version = "0.1.0"
 [[package]]
 name = "inferspec-protocol"
 version = "0.1.0"
+dependencies = [
+ "inferspec-schema",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
 
 [[package]]
 name = "inferspec-reduce"
@@ -213,6 +219,20 @@ dependencies = [
  "inferspec-schema",
  "libm",
  "safetensors",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "inferspec-reference-adapter"
+version = "0.1.0"
+dependencies = [
+ "inferspec-fixture",
+ "inferspec-protocol",
+ "inferspec-reference",
+ "inferspec-schema",
  "serde",
  "serde_json",
  "tempfile",

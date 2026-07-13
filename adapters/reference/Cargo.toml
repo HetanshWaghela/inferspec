@@ -1,0 +1,22 @@
+[package]
+name = "inferspec-reference-adapter"
+description = "Subprocess adapter for the InferSpec scalar reference"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+inferspec-fixture = { path = "../../crates/fixture", version = "=0.1.0" }
+inferspec-protocol = { path = "../../crates/protocol", version = "=0.1.0" }
+inferspec-reference = { path = "../../crates/reference", version = "=0.1.0" }
+inferspec-schema = { path = "../../crates/schema", version = "=0.1.0" }
+tempfile = "=3.27.0"
+thiserror = "=2.0.18"
+
+[dev-dependencies]
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.150"
