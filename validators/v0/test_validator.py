@@ -125,6 +125,20 @@ class MetadataTests(unittest.TestCase):
         with self.assertRaisesRegex(validator.InvalidCase, "duplicate JSON key"):
             validator.load_case(path)
 
+    def test_nonobject_root_is_rejected_without_member_access(self) -> None:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as temporary:
+            temporary.write("[]")
+            path = Path(temporary.name)
+        self.addCleanup(path.unlink, missing_ok=True)
+        with self.assertRaisesRegex(validator.InvalidCase, "root must be an object"):
+            validator.load_case(path)
+
+    def test_nonobject_tensor_entry_is_rejected(self) -> None:
+        case = self.minimal_case()
+        case["weights"] = [None] * 11
+        with self.assertRaisesRegex(validator.InvalidCase, "tensor entry"):
+            validator.load_case(self.write_case(case))
+
     def test_noncanonical_state_digest_is_rejected(self) -> None:
         case = self.minimal_case()
         case["reference"]["state_digest"] = "A" * 64

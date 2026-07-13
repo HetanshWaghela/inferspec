@@ -150,6 +150,8 @@ def expected_tensor_contract(model: dict) -> list[tuple[str, list[int]]]:
 def load_case(path: Path) -> dict:
     with path.open("r", encoding="utf-8") as stream:
         case = json.load(stream, object_pairs_hook=reject_duplicate_keys)
+    if not isinstance(case, dict):
+        raise InvalidCase("golden document root must be an object")
     if case.get("format_version") != 0 or case.get("profile") != "inferspec.v0.dense-llama-gqa":
         raise InvalidCase("unsupported golden format or profile")
     relation = case.get("validation_relation")
@@ -200,6 +202,8 @@ def load_case(path: Path) -> dict:
         raise InvalidCase("weight inventory differs from canonical contract")
     weights = {}
     for tensor, (expected_name, expected_shape) in zip(tensors, contract):
+        if not isinstance(tensor, dict):
+            raise InvalidCase(f"tensor entry for {expected_name} must be an object")
         if tensor.get("name") != expected_name or tensor.get("shape") != expected_shape:
             raise InvalidCase(f"tensor contract mismatch at {expected_name}")
         count = math.prod(expected_shape)

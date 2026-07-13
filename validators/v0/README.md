@@ -3,7 +3,7 @@
 `validator.py` is a Python-standard-library scalar implementation of the frozen v0 equations. It
 does not import, bind, or translate the Rust reference. The Rust acceptance bridge generates the
 golden JSON from live reference runs and verifies the checked copies before invoking Python.
-It discovers Python 3.8 or newer through `INFERSPEC_PYTHON`, `python3`, then `python`, so the same
+It discovers Python 3.9 or newer through `INFERSPEC_PYTHON`, `python3`, then `python`, so the same
 acceptance bridge runs on the configured Linux, macOS, and Windows jobs.
 
 Each case fixes either `exact_f64` or `projected_f32` in metadata before comparison. Binary32

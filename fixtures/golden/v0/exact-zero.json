@@ -263,7 +263,7 @@
   "validation_relation": {
     "evaluator_id": "inferspec.reference.v0.scalar-f64-rne.libm-0.2.16-force-soft-floats",
     "kind": "exact_f64",
-    "reason": "zero tensors, epsilon=1, theta=1 at position zero, sqrt(4)=2, and single-key softmax keep every primitive exact"
+    "reason": "zero data-path tensors, unit norm weights, epsilon=1, position-zero identity RoPE, sqrt(1)=1, exp(0)=1, and single-key softmax keep every primitive exact"
   },
   "weights": [
     {

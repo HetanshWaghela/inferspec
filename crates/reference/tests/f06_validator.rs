@@ -241,7 +241,7 @@ fn cases() -> [(PathBuf, Vec<u8>); 2] {
             golden_case(
                 "v0-exact-zero",
                 "exact_f64",
-                "zero tensors, epsilon=1, theta=1 at position zero, sqrt(4)=2, and single-key softmax keep every primitive exact",
+                "zero data-path tensors, unit norm weights, epsilon=1, position-zero identity RoPE, sqrt(1)=1, exp(0)=1, and single-key softmax keep every primitive exact",
                 &exact_model,
                 &ScenarioSpec::prefill(vec![0]).unwrap(),
                 &zero_weights(&exact_model),
@@ -272,7 +272,7 @@ fn python_interpreter() -> &'static str {
             if let Ok(output) = Command::new(&candidate)
                 .args([
                     "-c",
-                    "import sys; raise SystemExit(sys.version_info < (3, 8))",
+                    "import sys; raise SystemExit(sys.version_info < (3, 9))",
                 ])
                 .output()
                 && output.status.success()
@@ -280,7 +280,7 @@ fn python_interpreter() -> &'static str {
                 return candidate;
             }
         }
-        panic!("Python 3.8+ is required; set INFERSPEC_PYTHON to its executable")
+        panic!("Python 3.9+ is required; set INFERSPEC_PYTHON to its executable")
     })
 }
 
