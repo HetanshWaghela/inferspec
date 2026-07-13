@@ -152,6 +152,7 @@ stdout                    = 128 KiB
 stderr                    = 128 KiB
 single frame              = 64 KiB
 protocol blobs            = 1 MiB
+safetensors header        = 64 KiB
 runner temporary tree     = 4 MiB
 derived GGUF              = 1 MiB
 callback nodes            = 4
@@ -169,6 +170,11 @@ designated Linux containment job requests the hard limit only on a runner advert
 cgroup delegation and fails closed if installation fails. Other Linux jobs record the hard limit as
 unverified rather than claiming it. macOS records that the current runner cannot enforce a kernel
 hard-memory limit. Windows requires the existing Job Object path where the hard-limit gate runs.
+
+The canonical safetensors file inherits the 1 MiB protocol-blob ceiling. Before JSON or safetensors
+deserialization, its header is limited to 64 KiB and its top-level key count is limited to the exact
+tied or untied tensor inventory plus the single reserved `__metadata__` entry. These are parser
+containment bounds only and do not change tensor semantics.
 
 ## Deterministic GGUF boundary
 

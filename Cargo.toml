@@ -14,7 +14,7 @@ members = [
     "crates/schema",
     "xtask",
 ]
-exclude = ["adapters/candle"]
+exclude = ["adapters/candle", "adapters/llama-cpp"]
 
 [workspace.package]
 version = "0.1.0"

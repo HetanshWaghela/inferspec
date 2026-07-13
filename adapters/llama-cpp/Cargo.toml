@@ -1,0 +1,48 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "inferspec-llama-cpp-adapter"
+description = "Pinned llama.cpp b9986 CPU adapter for the InferSpec proof spike"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unreachable_pub = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+allow_attributes = "warn"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+multiple_crate_versions = "allow"
+
+[dependencies]
+inferspec-schema = { path = "../../crates/schema", version = "=0.1.0" }
+safetensors = { version = "=0.8.0", default-features = false, features = ["std"] }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.150"
+thiserror = "=2.0.18"
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+overflow-checks = true
+panic = "abort"
+strip = "symbols"
+
+[profile.dev]
+overflow-checks = true
+
+[profile.test]
+overflow-checks = true
