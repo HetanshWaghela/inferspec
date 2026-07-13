@@ -48,8 +48,8 @@ fn real_reference_run_normalizes_deterministically_without_transport_bytes() {
     )
     .unwrap();
 
-    let first_transport = runner.execute(&adapter, &fixture).unwrap();
-    let second_transport = runner.execute(&adapter, &fixture).unwrap();
+    let first_transport = runner.execute(&adapter, &bundle).unwrap();
+    let second_transport = runner.execute(&adapter, &bundle).unwrap();
     let first = normalizer.normalize(&first_transport).unwrap();
     let second = normalizer.normalize(&second_transport).unwrap();
 
@@ -92,8 +92,8 @@ fn partial_capability_normalizes_final_logits_and_reports_hidden_state_unavailab
         4 * 1024 * 1024,
     )
     .unwrap();
-    let transport = Runner::new(limits).execute(&adapter, &fixture).unwrap();
     let bundle = inferspec_fixture::FixtureBundle::open(&fixture).unwrap();
+    let transport = Runner::new(limits).execute(&adapter, &bundle).unwrap();
     assert_eq!(bundle.id(), fixture_id);
     let case = inferspec_schema::CaseSpec::new(model, scenario).unwrap();
     let normalizer = Normalizer::new(
@@ -154,6 +154,7 @@ fn normalizer_rejects_case_and_runner_fixture_cross_wiring() {
     let (root_a, fixture_a, _, model, scenario) = build_reference_fixture_with_tag("fixture-a");
     let (root_b, fixture_b, _, _, _) = build_reference_fixture_with_tag("fixture-b");
     let bundle_a = inferspec_fixture::FixtureBundle::open(&fixture_a).unwrap();
+    let bundle_b = inferspec_fixture::FixtureBundle::open(&fixture_b).unwrap();
     let case = inferspec_schema::CaseSpec::new(model.clone(), scenario).unwrap();
     let profile = ProfileId::from_canonical_bytes(br#"{"profile":"v0"}"#).unwrap();
 
@@ -193,7 +194,7 @@ fn normalizer_rejects_case_and_runner_fixture_cross_wiring() {
         4 * 1024 * 1024,
     )
     .unwrap();
-    let mismatched_run = Runner::new(limits).execute(&adapter, &fixture_b).unwrap();
+    let mismatched_run = Runner::new(limits).execute(&adapter, &bundle_b).unwrap();
     assert_eq!(
         normalizer.normalize(&mismatched_run),
         Err(NormalizeError::Fixture)

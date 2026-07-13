@@ -4,8 +4,10 @@ Decision: Use `processkit` 2.2.4 behind the runner's private backend, plus runne
 blob, and temporary-area checks.
 
 Current default: Every adapter invocation uses an absolute executable, immutable arguments, a
-cleared environment, a private run directory, a finite wall deadline, bounded stdout/stderr,
-bounded frames, verified bounded blobs, and a monitored temporary-area ceiling. Windows inherits
+cleared environment, a caller-verified `FixtureBundle`, a private run directory, a finite wall
+deadline, bounded stdout/stderr, bounded frames, verified bounded blobs, and a monitored
+temporary-area ceiling. The runner copies the bundle and re-verifies its exact identity before it
+starts the adapter, so a successful run always carries a verified `FixtureId`. Windows inherits
 only `SYSTEMROOT`, which is required by the platform loader. `TMPDIR`, `TMP`, and `TEMP` point to
 the monitored private run directory on every platform. There is no shell or `PATH` lookup.
 
@@ -18,7 +20,8 @@ Evidence supporting it: The hostile adapter acceptance suite covers spawn failur
 descendant teardown, separate stdout/stderr floods, oversized frame declarations, malformed
 frames, valid nonterminal events followed by EOF, parent-environment absence, adapter errors,
 temporary-file floods, symlink escape attempts, cleanup behavior, hard-memory fail-closed behavior,
-and semantic execution through the F-07 reference adapter implementation.
+verified-fixture mutation before spawn, synchronous use from inside an entered Tokio runtime, and
+semantic execution through the F-07 reference adapter implementation.
 
 Exact containment semantics:
 
@@ -41,7 +44,9 @@ Security boundary: This is process containment and resource accounting, not a se
 It does not isolate the network, grant filesystem namespaces, change users, or defend the POSIX
 process-group mechanism against `setsid`. Adapter error text is not exposed by the stable runner
 failure type. Blob paths are portable relative paths and every intermediate path component is
-checked against symlinks before bytes are read.
+checked against symlinks before bytes are read. The proof-phase runner is therefore restricted to
+trusted adapters and trusted fixture generators; arbitrary external engines or model artifacts
+require a separate stronger-sandbox decision before integration.
 
 Dependency and license policy: `processkit` is pinned exactly to 2.2.4 with default features off
 and only `limits` enabled. It is hidden behind private runner code so it is replaceable without

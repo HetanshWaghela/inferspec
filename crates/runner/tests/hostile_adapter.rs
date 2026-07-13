@@ -9,6 +9,7 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use inferspec_fixture::{FixtureBundle, FixtureSources, FixtureStore};
 use inferspec_runner::{
     AdapterProgram, ContainmentLimit, ContainmentMechanism, OutputStream, RunFailure, Runner,
     RunnerLimits,
@@ -34,14 +35,43 @@ fn hostile_binary() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_f08-hostile-adapter"))
 }
 
-fn empty_fixture() -> tempfile::TempDir {
-    tempfile::tempdir().unwrap()
+struct TestFixture {
+    _root: tempfile::TempDir,
+    bundle: FixtureBundle,
+}
+
+fn test_fixture() -> TestFixture {
+    let root = tempfile::tempdir().unwrap();
+    let source = tempfile::tempdir_in(root.path()).unwrap();
+    let safetensors = source.path().join("model.safetensors");
+    let config = source.path().join("config.json");
+    let tokenizer = source.path().join("tokenizer.json");
+    let weights = source.path().join("source-weights.bin");
+    fs::write(&safetensors, []).unwrap();
+    fs::write(&config, b"{}").unwrap();
+    fs::write(&tokenizer, b"{}").unwrap();
+    fs::write(&weights, []).unwrap();
+    let sources = FixtureSources::new(
+        safetensors,
+        config,
+        tokenizer,
+        b"{}".to_vec(),
+        weights,
+        b"{}".to_vec(),
+    );
+    let store = FixtureStore::new(root.path().join("fixtures")).unwrap();
+    let handle = store.publish(&sources).unwrap();
+    let bundle = FixtureBundle::open(handle.path()).unwrap();
+    TestFixture {
+        _root: root,
+        bundle,
+    }
 }
 
 fn run_hostile(mode: &str, limits: RunnerLimits) -> RunFailure {
-    let fixture = empty_fixture();
+    let fixture = test_fixture();
     Runner::new(limits)
-        .execute(&hostile(mode), fixture.path())
+        .execute(&hostile(mode), &fixture.bundle)
         .unwrap_err()
 }
 
@@ -50,15 +80,15 @@ fn limits_and_programs_reject_ambiguous_or_unbounded_values() {
     assert!(RunnerLimits::new(Duration::ZERO, 1, 1, 1, 1, 1).is_err());
     assert!(RunnerLimits::new(Duration::from_secs(1), 0, 1, 1, 1, 1).is_err());
     assert!(AdapterProgram::new(PathBuf::from("relative-adapter"), ["x"]).is_err());
-    let fixture = empty_fixture();
+    let fixture = test_fixture();
     let missing = AdapterProgram::new(
-        fixture.path().join("missing-adapter"),
+        fixture.bundle.path().join("missing-adapter"),
         std::iter::empty::<&str>(),
     )
     .unwrap();
     assert_eq!(
         Runner::new(limits())
-            .execute(&missing, fixture.path())
+            .execute(&missing, &fixture.bundle)
             .unwrap_err(),
         RunFailure::Spawn
     );
@@ -76,9 +106,9 @@ fn invocation_and_success_debug_output_do_not_expose_arguments_or_blob_bytes() {
     assert!(!debug.contains("another-secret"));
     assert!(debug.contains("argument_count: 2"));
 
-    let (fixture_root, fixture_path) = build_reference_fixture();
+    let (fixture_root, fixture) = build_reference_fixture();
     let success = Runner::new(limits())
-        .execute(&hostile("reference"), &fixture_path)
+        .execute(&hostile("reference"), &fixture)
         .unwrap();
     let blob = success.blobs().values().next().unwrap();
     let blob_debug = format!("{blob:?}");
@@ -156,6 +186,45 @@ fn credentials_are_not_inherited_and_adapter_errors_remain_typed() {
 }
 
 #[test]
+fn sync_runner_is_safe_inside_an_entered_tokio_runtime() {
+    let fixture = test_fixture();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let outcome = runtime
+        .block_on(async { Runner::new(limits()).execute(&hostile("crash"), &fixture.bundle) });
+    assert!(matches!(outcome, Err(RunFailure::Crash { .. })));
+}
+
+#[test]
+fn changed_verified_fixture_is_rejected_before_adapter_spawn() {
+    let fixture = test_fixture();
+    fs::write(
+        fixture.bundle.path().join("config.json"),
+        b"{\"changed\":true}",
+    )
+    .unwrap();
+    let marker_root = tempfile::tempdir().unwrap();
+    let marker = marker_root.path().join("spawned");
+    let program = AdapterProgram::new(
+        hostile_binary(),
+        [
+            OsString::from("spawn-marker"),
+            marker.as_os_str().to_owned(),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        Runner::new(limits())
+            .execute(&program, &fixture.bundle)
+            .unwrap_err(),
+        RunFailure::Fixture
+    );
+    assert!(!marker.exists());
+}
+
+#[test]
 fn temp_flood_is_stopped_and_private_run_directory_is_cleaned() {
     let marker_root = tempfile::tempdir().unwrap();
     let marker = marker_root.path().join("run-path");
@@ -168,7 +237,7 @@ fn temp_flood_is_stopped_and_private_run_directory_is_cleaned() {
         128 * 1024,
     )
     .unwrap();
-    let fixture = empty_fixture();
+    let fixture = test_fixture();
     let program = AdapterProgram::new(
         hostile_binary(),
         [OsString::from("temp-flood"), marker.as_os_str().to_owned()],
@@ -176,7 +245,7 @@ fn temp_flood_is_stopped_and_private_run_directory_is_cleaned() {
     .unwrap();
     assert_eq!(
         Runner::new(constrained)
-            .execute(&program, fixture.path())
+            .execute(&program, &fixture.bundle)
             .unwrap_err(),
         RunFailure::TempLimit
     );
@@ -188,7 +257,7 @@ fn temp_flood_is_stopped_and_private_run_directory_is_cleaned() {
 fn empty_entry_flood_is_bounded_and_cleaned() {
     let marker_root = tempfile::tempdir().unwrap();
     let marker = marker_root.path().join("run-path");
-    let fixture = empty_fixture();
+    let fixture = test_fixture();
     let program = AdapterProgram::new(
         hostile_binary(),
         [
@@ -200,7 +269,7 @@ fn empty_entry_flood_is_bounded_and_cleaned() {
     let started = Instant::now();
     assert_eq!(
         Runner::new(limits())
-            .execute(&program, fixture.path())
+            .execute(&program, &fixture.bundle)
             .unwrap_err(),
         RunFailure::TempLimit
     );
@@ -214,7 +283,7 @@ fn timeout_tears_down_descendants_before_cleanup() {
     let marker_root = tempfile::tempdir().unwrap();
     let run_marker = marker_root.path().join("run-path");
     let heartbeat = marker_root.path().join("heartbeat");
-    let fixture = empty_fixture();
+    let fixture = test_fixture();
     let program = AdapterProgram::new(
         hostile_binary(),
         [
@@ -235,7 +304,7 @@ fn timeout_tears_down_descendants_before_cleanup() {
     .unwrap();
     assert_eq!(
         Runner::new(short)
-            .execute(&program, fixture.path())
+            .execute(&program, &fixture.bundle)
             .unwrap_err(),
         RunFailure::Timeout
     );
@@ -250,7 +319,7 @@ fn timeout_tears_down_descendants_before_cleanup() {
 #[test]
 fn symlink_escape_is_rejected_without_writing_outside_the_run_area() {
     let escape = tempfile::tempdir().unwrap();
-    let fixture = empty_fixture();
+    let fixture = test_fixture();
     let program = AdapterProgram::new(
         hostile_binary(),
         [
@@ -261,7 +330,7 @@ fn symlink_escape_is_rejected_without_writing_outside_the_run_area() {
     .unwrap();
     assert_eq!(
         Runner::new(limits())
-            .execute(&program, fixture.path())
+            .execute(&program, &fixture.bundle)
             .unwrap_err(),
         RunFailure::Temp
     );
@@ -271,8 +340,18 @@ fn symlink_escape_is_rejected_without_writing_outside_the_run_area() {
 #[test]
 fn hard_memory_never_silently_downgrades() {
     let memory = limits().with_hard_memory_limit(NonZeroU64::new(64 * 1024 * 1024).unwrap());
-    let fixture = empty_fixture();
-    let outcome = Runner::new(memory).execute(&hostile("memory-flood"), fixture.path());
+    let fixture = test_fixture();
+    let marker_root = tempfile::tempdir().unwrap();
+    let marker = marker_root.path().join("allocation-progress");
+    let program = AdapterProgram::new(
+        hostile_binary(),
+        [
+            OsString::from("memory-flood"),
+            marker.as_os_str().to_owned(),
+        ],
+    )
+    .unwrap();
+    let outcome = Runner::new(memory).execute(&program, &fixture.bundle);
     #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd"))]
     assert!(matches!(
         outcome,
@@ -288,17 +367,21 @@ fn hard_memory_never_silently_downgrades() {
                 limit: ContainmentLimit::Memory
             })
     ));
+    if matches!(outcome, Err(RunFailure::Crash { .. })) {
+        let allocated_mib = fs::read_to_string(marker).unwrap().parse::<u64>().unwrap();
+        assert!(allocated_mib > 0 && allocated_mib < 256);
+    }
 }
 
 #[test]
 fn reference_adapter_completes_semantically_and_blobs_are_captured() {
-    let (fixture_root, fixture_path) = build_reference_fixture();
+    let (fixture_root, fixture) = build_reference_fixture();
     let adapter = hostile("reference");
     let success = Runner::new(limits())
-        .execute(&adapter, &fixture_path)
+        .execute(&adapter, &fixture)
         .expect("reference adapter must complete through the runner");
     assert!(!success.events().is_empty());
-    assert!(success.fixture_id().is_some());
+    assert_eq!(success.fixture_id(), fixture.id());
     assert!(success.events().last().unwrap().is_terminal());
     assert!(!success.blobs().is_empty());
     assert!(matches!(
@@ -310,10 +393,9 @@ fn reference_adapter_completes_semantically_and_blobs_are_captured() {
     drop(fixture_root);
 }
 
-fn build_reference_fixture() -> (tempfile::TempDir, PathBuf) {
+fn build_reference_fixture() -> (tempfile::TempDir, FixtureBundle) {
     use std::num::NonZeroU32;
 
-    use inferspec_fixture::{FixtureSources, FixtureStore};
     use inferspec_schema::canonical_json;
     use inferspec_schema::{DenseLlamaGqaV0Input, ModelSpec, ScenarioSpec};
 
@@ -360,7 +442,8 @@ fn build_reference_fixture() -> (tempfile::TempDir, PathBuf) {
     );
     let store = FixtureStore::new(root.path().join("fixtures")).unwrap();
     let handle = store.publish(&sources).unwrap();
-    (root, handle.path().to_path_buf())
+    let bundle = FixtureBundle::open(handle.path()).unwrap();
+    (root, bundle)
 }
 
 type TestTensor = (String, Vec<usize>, Vec<f32>);

@@ -30,9 +30,18 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "memory-flood" => {
-            let bytes = vec![0xa5_u8; 256 * 1024 * 1024];
-            std::hint::black_box(&bytes);
+            let marker = env::args().nth(2).unwrap();
+            let mut chunks = Vec::new();
+            for allocated_mib in 1..=256_u64 {
+                chunks.push(vec![0xa5_u8; 1024 * 1024]);
+                fs::write(&marker, allocated_mib.to_string()).unwrap();
+                std::hint::black_box(&chunks);
+            }
             thread::sleep(Duration::from_secs(60));
+            ExitCode::SUCCESS
+        }
+        "spawn-marker" => {
+            fs::write(env::args().nth(2).unwrap(), b"spawned").unwrap();
             ExitCode::SUCCESS
         }
         "reference" => inferspec_reference_adapter::serve_stdio(),

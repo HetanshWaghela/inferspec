@@ -610,7 +610,7 @@ impl<'a> Normalizer<'a> {
     /// observations, wrong extents, non-finite values, invalid tokens, and any
     /// inconsistency between blob references and captured bytes.
     pub fn normalize(&self, run: &RunSuccess) -> Result<NormalizedRun, NormalizeError> {
-        if run.fixture_id() != Some(self.context.fixture_id) {
+        if run.fixture_id() != self.context.fixture_id {
             return Err(NormalizeError::Fixture);
         }
         let (adapter_id, evaluator_id, capabilities) = parse_handshake(run.handshake())?;

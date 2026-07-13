@@ -201,6 +201,9 @@ pub enum RunFailure {
     /// Temporary-area preparation or monitoring failed.
     #[error("runner temporary area failed")]
     Temp,
+    /// The supplied fixture no longer matches its verified identity.
+    #[error("verified fixture changed before execution")]
+    Fixture,
     /// The process exited unsuccessfully or was killed by a non-timeout signal.
     #[error("adapter crashed")]
     Crash {
@@ -232,7 +235,7 @@ pub enum RunFailure {
 /// Successful protocol execution captured before private-directory cleanup.
 #[derive(Clone, PartialEq, Eq)]
 pub struct RunSuccess {
-    fixture_id: Option<FixtureId>,
+    fixture_id: FixtureId,
     containment: ContainmentMechanism,
     handshake: ServerMessage,
     events: Vec<ServerMessage>,
@@ -253,10 +256,9 @@ impl fmt::Debug for RunSuccess {
 }
 
 impl RunSuccess {
-    /// Returns the identity of the verified private fixture copy, when the
-    /// input was a canonical fixture bundle.
+    /// Returns the identity of the verified private fixture copy.
     #[must_use]
-    pub const fn fixture_id(&self) -> Option<FixtureId> {
+    pub const fn fixture_id(&self) -> FixtureId {
         self.fixture_id
     }
 
@@ -318,7 +320,25 @@ impl Runner {
     pub fn execute(
         &self,
         program: &AdapterProgram,
-        fixture: &Path,
+        fixture: &FixtureBundle,
+    ) -> Result<RunSuccess, RunFailure> {
+        if tokio::runtime::Handle::try_current().is_ok() {
+            return thread::scope(|scope| {
+                thread::Builder::new()
+                    .name("inferspec-runner-sync".to_owned())
+                    .spawn_scoped(scope, || self.execute_sync(program, fixture))
+                    .map_err(|_| RunFailure::Spawn)?
+                    .join()
+                    .map_err(|_| RunFailure::Spawn)?
+            });
+        }
+        self.execute_sync(program, fixture)
+    }
+
+    fn execute_sync(
+        &self,
+        program: &AdapterProgram,
+        fixture: &FixtureBundle,
     ) -> Result<RunSuccess, RunFailure> {
         let run_directory = tempfile::Builder::new()
             .prefix("inferspec-run-")
@@ -331,14 +351,16 @@ impl Runner {
     fn execute_in(
         &self,
         program: &AdapterProgram,
-        fixture: &Path,
+        fixture: &FixtureBundle,
         run_directory: &Path,
     ) -> Result<RunSuccess, RunFailure> {
         let fixture_copy = run_directory.join(FIXTURE_DIRECTORY);
-        copy_tree(fixture, &fixture_copy, self.limits.temp_bytes)?;
-        let fixture_id = FixtureBundle::open(&fixture_copy)
-            .ok()
-            .map(|bundle| bundle.id());
+        copy_tree(fixture.path(), &fixture_copy, self.limits.temp_bytes)?;
+        let copied_fixture = FixtureBundle::open(&fixture_copy).map_err(|_| RunFailure::Fixture)?;
+        if copied_fixture.id() != fixture.id() {
+            return Err(RunFailure::Fixture);
+        }
+        let fixture_id = copied_fixture.id();
         fs::create_dir(run_directory.join(BLOB_DIRECTORY)).map_err(|_| RunFailure::Temp)?;
         directory_usage(run_directory, self.limits.temp_bytes, None).map_err(tree_scan_failure)?;
 
@@ -370,7 +392,7 @@ impl Runner {
             run_directory.to_path_buf(),
             self.limits.temp_bytes,
             Arc::clone(&group),
-        );
+        )?;
         let output = runtime.block_on(async {
             let process = group.start(&command).await?;
             process.output_bytes().await
@@ -415,12 +437,12 @@ impl Runner {
         }
 
         let (handshake, events) = parse_output(output.stdout(), self.limits.frame_bytes)?;
-        directory_usage(
-            &run_directory.join(BLOB_DIRECTORY),
-            self.limits.blob_bytes,
-            None,
-        )
-        .map_err(|_| RunFailure::Blob)?;
+        if directory_payload_size(&run_directory.join(BLOB_DIRECTORY))
+            .map_err(|_| RunFailure::Blob)?
+            > self.limits.blob_bytes
+        {
+            return Err(RunFailure::Blob);
+        }
         let blobs = capture_blobs(run_directory, &events, self.limits.blob_bytes)?;
         Ok(RunSuccess {
             fixture_id,
@@ -756,6 +778,27 @@ fn directory_usage(
     Ok(budget.used)
 }
 
+fn directory_payload_size(root: &Path) -> std::io::Result<u64> {
+    let mut total = 0_u64;
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                pending.push(entry.path());
+            } else if kind.is_file() {
+                total = total
+                    .checked_add(entry.metadata()?.len())
+                    .ok_or_else(|| std::io::Error::other("directory size overflow"))?;
+            } else {
+                return Err(std::io::Error::other("nonregular run-directory entry"));
+            }
+        }
+    }
+    Ok(total)
+}
+
 const fn tree_scan_failure(error: TreeScanError) -> RunFailure {
     match error {
         TreeScanError::Limit => RunFailure::TempLimit,
@@ -765,12 +808,14 @@ const fn tree_scan_failure(error: TreeScanError) -> RunFailure {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use inferspec_protocol::{
         BlobRef, DType, Layout, PortablePath, RequestId, ServerMessage, StorageKind,
     };
     use inferspec_schema::BlobDigest;
 
-    use super::{RunFailure, capture_blobs, finish_run};
+    use super::{RunFailure, capture_blobs, directory_payload_size, finish_run};
 
     #[test]
     fn cleanup_failure_is_typed_and_overrides_the_run_outcome() {
@@ -820,6 +865,15 @@ mod tests {
             Err(RunFailure::Blob)
         );
     }
+
+    #[test]
+    fn blob_payload_accounting_counts_bytes_without_entry_overhead() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("nested")).unwrap();
+        fs::write(root.path().join("first"), b"1234").unwrap();
+        fs::write(root.path().join("nested/second"), b"56789").unwrap();
+        assert_eq!(directory_payload_size(root.path()).unwrap(), 9);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -836,42 +890,45 @@ struct TempMonitor {
 }
 
 impl TempMonitor {
-    fn start(root: PathBuf, limit: u64, group: Arc<ProcessGroup>) -> Self {
+    fn start(root: PathBuf, limit: u64, group: Arc<ProcessGroup>) -> Result<Self, RunFailure> {
         let stop = Arc::new(AtomicBool::new(false));
         let result = Arc::new(AtomicU8::new(0));
         let stop_for_thread = Arc::clone(&stop);
         let result_for_thread = Arc::clone(&result);
-        let thread = thread::spawn(move || {
-            let mut consecutive_errors = 0_u8;
-            while !stop_for_thread.load(Ordering::Acquire) {
-                match directory_usage(&root, limit, Some(&stop_for_thread)) {
-                    Err(TreeScanError::Limit) => {
-                        result_for_thread.store(1, Ordering::Release);
-                        let _ = group.kill_all();
-                        return;
-                    }
-                    Err(TreeScanError::Cancelled) => return,
-                    Err(TreeScanError::Io) => {
-                        consecutive_errors = consecutive_errors.saturating_add(1);
-                        if consecutive_errors >= 3 {
-                            result_for_thread.store(2, Ordering::Release);
+        let thread = thread::Builder::new()
+            .name("inferspec-temp-monitor".to_owned())
+            .spawn(move || {
+                let mut consecutive_errors = 0_u8;
+                while !stop_for_thread.load(Ordering::Acquire) {
+                    match directory_usage(&root, limit, Some(&stop_for_thread)) {
+                        Err(TreeScanError::Limit) => {
+                            result_for_thread.store(1, Ordering::Release);
                             let _ = group.kill_all();
                             return;
                         }
-                        thread::sleep(MONITOR_INTERVAL);
-                    }
-                    Ok(_) => {
-                        consecutive_errors = 0;
-                        thread::sleep(MONITOR_INTERVAL);
+                        Err(TreeScanError::Cancelled) => return,
+                        Err(TreeScanError::Io) => {
+                            consecutive_errors = consecutive_errors.saturating_add(1);
+                            if consecutive_errors >= 3 {
+                                result_for_thread.store(2, Ordering::Release);
+                                let _ = group.kill_all();
+                                return;
+                            }
+                            thread::sleep(MONITOR_INTERVAL);
+                        }
+                        Ok(_) => {
+                            consecutive_errors = 0;
+                            thread::sleep(MONITOR_INTERVAL);
+                        }
                     }
                 }
-            }
-        });
-        Self {
+            })
+            .map_err(|_| RunFailure::Temp)?;
+        Ok(Self {
             stop,
             result,
             thread,
-        }
+        })
     }
 
     fn stop(self) -> MonitorResult {
