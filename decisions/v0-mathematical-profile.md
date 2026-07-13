@@ -383,3 +383,16 @@ explicit v0 decisions in this record.
 
 If an upstream implementation differs, the adapter reports or maps that difference explicitly. It
 does not alter this profile.
+
+## Decision maintenance
+
+Revisit trigger: None for the published v0 semantics. New evidence that requires different
+mathematics creates a successor profile rather than editing v0.
+
+Migration boundary: A successor uses a new `spec/VERSION`, profile artifact, evaluator identity,
+and corresponding fixture/run evidence. Existing v0 fixtures, goldens, and identities remain
+interpretable only under this record.
+
+Owner: InferSpec architect
+
+Date: 2026-07-13
