@@ -321,4 +321,29 @@ fn unknown_fields_and_versions_fail_closed() {
         "max_new_tokens": 0
     });
     assert!(serde_json::from_value::<ScenarioSpec>(invalid_decode).is_err());
+
+    for explicit_null in [
+        serde_json::json!({
+            "schema": "inferspec.scenario",
+            "version": 0,
+            "kind": "prefill",
+            "tokens": null
+        }),
+        serde_json::json!({
+            "schema": "inferspec.scenario",
+            "version": 0,
+            "kind": "decode",
+            "prompt": null,
+            "max_new_tokens": 1
+        }),
+        serde_json::json!({
+            "schema": "inferspec.scenario",
+            "version": 0,
+            "kind": "decode",
+            "prompt": [0],
+            "max_new_tokens": null
+        }),
+    ] {
+        assert!(serde_json::from_value::<ScenarioSpec>(explicit_null).is_err());
+    }
 }

@@ -529,12 +529,38 @@ struct ScenarioWire {
     schema: String,
     version: u32,
     kind: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present_optional_vec",
+        skip_serializing_if = "Option::is_none"
+    )]
     tokens: Option<Vec<u32>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present_optional_vec",
+        skip_serializing_if = "Option::is_none"
+    )]
     prompt: Option<Vec<u32>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present_optional_u32",
+        skip_serializing_if = "Option::is_none"
+    )]
     max_new_tokens: Option<u32>,
+}
+
+fn deserialize_present_optional_vec<'de, D>(deserializer: D) -> Result<Option<Vec<u32>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Vec::<u32>::deserialize(deserializer).map(Some)
+}
+
+fn deserialize_present_optional_u32<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    u32::deserialize(deserializer).map(Some)
 }
 
 impl Serialize for ScenarioSpec {
