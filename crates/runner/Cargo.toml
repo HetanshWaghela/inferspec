@@ -6,6 +6,28 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+f08-test = ["dep:inferspec-reference-adapter"]
+
 [lints]
 workspace = true
 
+[dependencies]
+inferspec-protocol = { path = "../protocol", version = "=0.1.0" }
+inferspec-reference-adapter = { path = "../../adapters/reference", version = "=0.1.0", optional = true }
+inferspec-schema = { path = "../schema", version = "=0.1.0" }
+processkit = { version = "=2.2.4", default-features = false, features = ["limits"] }
+tempfile = "=3.27.0"
+thiserror = "=2.0.18"
+tokio = { version = "=1.52.3", default-features = false, features = ["rt", "time"] }
+
+[dev-dependencies]
+inferspec-fixture = { path = "../fixture", version = "=0.1.0" }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.150"
+
+[[bin]]
+name = "f08-hostile-adapter"
+path = "src/bin/f08_hostile_adapter.rs"
+test = false
+required-features = ["f08-test"]

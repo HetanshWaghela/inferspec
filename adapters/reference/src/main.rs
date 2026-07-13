@@ -18,6 +18,10 @@ use thiserror::Error;
 const FRAME_LIMIT: u32 = 1024 * 1024;
 
 fn main() -> ExitCode {
+    serve_stdio()
+}
+
+pub(crate) fn serve_stdio() -> ExitCode {
     if serve().is_ok() {
         ExitCode::SUCCESS
     } else {
