@@ -121,3 +121,17 @@ reviewed identity schema may expand the aggregates without changing v0 semantics
 Protocol v1 validates adapter and evaluator IDs as bounded portable ASCII identifiers before they
 can enter normalization or RunId. Paths, whitespace, Unicode, and unstable free-form diagnostics
 cannot masquerade as implementation identities.
+
+## Decision maintenance
+
+Revisit trigger: A successor mathematical profile requires new coordinates, a supported engine
+cannot express the required stock final-logit observation, or an enabled comparison policy needs a
+stronger cross-engine comparability identity.
+
+Migration boundary: Preserve the v0 normalized ABI and identity domains. Add a versioned successor
+normalizer or identity schema rather than reinterpreting existing `ExecutionContextId` or `RunId`
+values.
+
+Owner: InferSpec architect
+
+Date: 2026-07-13
