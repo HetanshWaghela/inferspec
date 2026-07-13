@@ -1,6 +1,6 @@
 # First queue external-engine options
 
-- **Status:** Decision input only; no engine selected
+- **Status:** Ready for architect review; no engine selected
 - **Research snapshot:** 2026-07-13
 - **Decision owner:** InferSpec architect
 - **Governing plan:** `inferspec_final_flexible_plan.md`, first queue review after F-10
@@ -9,8 +9,8 @@
 
 This record supplies the first queue review with current integration and path-visibility evidence.
 It does not approve an engine, change D8, define tolerances, change v0 semantics, or authorize engine
-integration. Actual F-09/F-10 validation evidence and the final queue-review disposition will be
-appended by the main agent.
+integration. F-09/F-10 validation evidence and a recommended queue disposition are recorded below;
+the final choice remains architect-owned.
 
 ## Decision constraints
 
@@ -318,8 +318,6 @@ rather than assume cross-platform bit equality.
   tolerance.
 - Release labels above are a dated snapshot. Any spike must pin the inspected version/commit rather
   than resolve `latest` dynamically.
-- Actual F-09/F-10 validation evidence and the final queue-review disposition remain for the main
-  agent to append.
 
 ## Architect-owned decisions
 
@@ -346,3 +344,71 @@ The review must explicitly decide the following and no implementation should inf
 
 Until the architect records those answers and the main agent appends F-09/F-10 evidence, no later
 engine task is committed.
+
+## Completed proof-horizon evidence
+
+F-01 through F-10 are implemented on `feat/gate-a-foundations`. The final local milestone at
+commit `330bdbf` passed all repository gates:
+
+- `cargo fmt --all --check`;
+- `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`;
+- `cargo test --workspace --all-features --locked`, including the independent F-06 validator,
+  reference/validator fault injection, F-07 subprocess equivalence, F-08 hostile-process cases,
+  F-09 deterministic normalization, and F-10 scientific-control cases;
+- `RUSTDOCFLAGS='-D warnings' cargo doc --workspace --all-features --no-deps --locked`;
+- `cargo deny check` with advisories, bans, licenses, and sources all accepted.
+
+The F-09 and F-10 evidence proves only the current proof boundaries. It does not establish an
+external-engine tolerance, cross-engine comparability identity, or accusation policy. The
+committed comparison profile deliberately leaves near-tie and numerical policies unavailable.
+
+## Recommended queue disposition
+
+Recommendation: `CONTINUE`, with the following single bundled disposition for architect approval:
+
+1. Run the Candle 0.11.0 CPU stock final-logit spike first. It has the smallest translation and
+   artifact surface for proving the existing protocol, fixture, runner, normalization, and
+   repeatability path end to end.
+2. Retain llama.cpp b9986 as the second adapter. Its independent C/C++ and GGML lineage provides
+   stronger diversity than replacing it with Transformers/PyTorch. Keep Transformers/PyTorch as a
+   diagnostic fallback if Candle visibility or llama.cpp integration friction blocks useful
+   localization.
+3. Initially accept only v0 fixtures whose `rope_theta` and `rms_norm_epsilon` are exactly
+   representable as f32. Return typed `UNSUPPORTED` for the rest. Do not round or change v0.
+4. Treat callbacks, hooks, or copied model code as separately identified instrumentation. Require
+   a stock final-logit run before using instrumented evidence.
+5. Permit only InferSpec-generated, digest-verified GGUF with the pinned patched llama.cpp build.
+   Do not run arbitrary GGUF under F-08, which is containment rather than a security sandbox.
+6. Require version, source commit, build configuration, compiler, binary digest, backend, CPU
+   feature, and thread identity for the first adapter. Add an internal graph signature when the
+   llama.cpp instrumented spike begins, not as a blocker for Candle stock execution.
+
+This order optimizes scientific learning rather than implementation effort: Candle validates that
+the committed neutral seams can carry a real stock engine with minimal conversion confounding;
+llama.cpp then supplies the more independent execution path and richer dispatch evidence.
+
+## Risks carried into the next review
+
+- `ProfileId` currently identifies canonical profile bytes in both F-09 execution context input
+  and the F-10 comparison artifact, but `Normalizer` cannot depend on the oracle-layer strict
+  comparison-profile loader. Before any numerical cross-engine policy is enabled, introduce or
+  approve a typed profile-binding boundary so callers cannot mislabel arbitrary canonical bytes as
+  the v0 policy. This does not bypass the current comparator because all numerical policy is
+  unavailable.
+- F-08 has wall, output, frame, blob, temporary-tree, process-tree teardown, and optional
+  fail-closed memory controls. It does not offer portable mandatory process-count or whole-tree
+  memory ceilings on every configured host. A buggy or hostile adapter could still fork or consume
+  host resources before the wall timeout. The recommended spikes therefore remain trusted-adapter
+  proofs. Stronger portable sandboxing is required before untrusted engine binaries or artifacts.
+- POSIX process-group descendants can escape with `setsid`, and the temporary quota is polled.
+  Successful evidence records the actual containment mechanism so these limits are not hidden.
+- No external-engine path, repeatability envelope, platform drift, deterministic GGUF export, or
+  graph-signature mapping has yet been executed. Those are next-horizon measurements, not evidence
+  claimed by F-01 through F-10.
+
+## Smallest next human decision
+
+Approve or reject the bundled `CONTINUE` disposition above. Approval commits Candle as the first
+stock spike, retains llama.cpp second, and accepts the listed capability, instrumentation, identity,
+and trusted-artifact boundaries. It does not approve tolerances, external findings, arbitrary model
+files, or later phases.

@@ -117,3 +117,16 @@ ties, final-logits-only evidence, non-finite fail-closed behavior, strict profil
 profile identity, preparation ordering, and test-only inclusive boundary mechanics.
 
 No external engine is integrated or selected by this decision.
+
+## Decision maintenance
+
+Revisit trigger: The architect reviews measured same-engine noise and approves a canonical
+near-tie or numerical policy, or cross-engine evidence requires a frozen comparability identity.
+
+Migration boundary: Publish a new exact canonical comparison artifact and loader path. Do not add
+a production tolerance constructor, reinterpret the current unavailable policy, or change existing
+profile and run identities silently.
+
+Owner: InferSpec architect
+
+Date: 2026-07-13
