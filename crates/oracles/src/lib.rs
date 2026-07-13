@@ -221,7 +221,6 @@ impl RepeatabilityProbe {
             ProbeStatus::Nondeterministic {
                 run_count,
                 distinct_output_count,
-                ..
             } => Ok(RepeatabilityAssessment::Nondeterministic(SelfNoise {
                 execution_context_id: runs[0].execution_context_id(),
                 run_count,
@@ -276,7 +275,6 @@ struct StableEvidence<'a, T> {
 enum ProbeStatus<'a, T> {
     Stable(StableEvidence<'a, T>),
     Nondeterministic {
-        context_id: [u8; 32],
         run_count: usize,
         distinct_output_count: usize,
     },
@@ -302,7 +300,6 @@ fn measure_evidence<'a, T: RunEvidence>(
         .len();
     if distinct_output_count > 1 {
         return Ok(ProbeStatus::Nondeterministic {
-            context_id,
             run_count: runs.len(),
             distinct_output_count,
         });
@@ -868,7 +865,6 @@ mod tests {
             assert_eq!(
                 measure_evidence(&runs).unwrap(),
                 ProbeStatus::Nondeterministic {
-                    context_id: [7; 32],
                     run_count: 2,
                     distinct_output_count: 2,
                 }
