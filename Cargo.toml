@@ -33,6 +33,7 @@ allow_attributes = "warn"
 dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
+multiple_crate_versions = "allow"
 
 [profile.release]
 codegen-units = 1
@@ -46,4 +47,3 @@ overflow-checks = true
 
 [profile.test]
 overflow-checks = true
-
