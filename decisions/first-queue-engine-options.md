@@ -1,6 +1,6 @@
 # First queue external-engine options
 
-- **Status:** Ready for architect review; no engine selected
+- **Status:** Architect approved `CONTINUE`; Candle stock spike committed
 - **Research snapshot:** 2026-07-13
 - **Decision owner:** InferSpec architect
 - **Governing plan:** `inferspec_final_flexible_plan.md`, first queue review after F-10
