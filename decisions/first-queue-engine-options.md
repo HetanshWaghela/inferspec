@@ -1,6 +1,6 @@
 # First queue external-engine options
 
-- **Status:** Architect approved `CONTINUE`; Candle stock spike committed
+- **Status:** Candle reviewed; architect approved the bounded llama.cpp b9986 spike
 - **Research snapshot:** 2026-07-13
 - **Decision owner:** InferSpec architect
 - **Governing plan:** `inferspec_final_flexible_plan.md`, first queue review after F-10
@@ -377,7 +377,7 @@ Recommendation: `CONTINUE`, with the following single bundled disposition for ar
    representable as f32. Return typed `UNSUPPORTED` for the rest. Do not round or change v0.
 4. Treat callbacks, hooks, or copied model code as separately identified instrumentation. Require
    a stock final-logit run before using instrumented evidence.
-5. Permit only InferSpec-generated, digest-verified GGUF with the pinned patched llama.cpp build.
+5. Permit only InferSpec-generated, digest-verified GGUF with the pinned stock llama.cpp build.
    Do not run arbitrary GGUF under F-08, which is containment rather than a security sandbox.
 6. Require version, source commit, build configuration, compiler, binary digest, backend, CPU
    feature, and thread identity for the first adapter. Add an internal graph signature when the
@@ -429,3 +429,15 @@ files, or later phases.
 
 Approval evidence: the architect responded `Continue` to the bundled disposition after reviewing
 the completed F-01 through F-10 report and recommendation.
+
+After reviewing the completed Candle evidence, its residual risks, and the recommendation to retain
+the independent second engine, the architect responded `Continue` again on 2026-07-13. This
+activates only the bounded llama.cpp b9986 stock plus separately identified instrumented spike in
+`llama-cpp-b9986-spike.md`. It does not activate numerical comparison policy, arbitrary GGUF,
+broader Gate A work, or Phases B-E.
+
+The audited spike contract established that frozen protocol v1 cannot truthfully encode the exact
+llama.cpp capability without reusing a false context predicate. The architect's approval of all
+required bounded-spike directions therefore includes a protocol v2 successor that adds only the
+llama.cpp b9986 constraint vocabulary and leaves profile v0 mathematics and the complete frozen v1
+definition unchanged. There is no released or external v1 consumer.
