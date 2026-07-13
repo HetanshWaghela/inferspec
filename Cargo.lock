@@ -247,6 +247,7 @@ name = "inferspec-oracles"
 version = "0.1.0"
 dependencies = [
  "inferspec-normalize",
+ "inferspec-schema",
 ]
 
 [[package]]

@@ -4,6 +4,11 @@
 versions are immutable. Profiles, invariants, and schemas will be added only by their corresponding
 implementation tasks and decision records.
 
+The versioned comparison profile is indexed at
+[`profiles/v0-comparison-policy.json`](profiles/v0-comparison-policy.json). Its
+v0 near-tie and numeric comparison policies are explicitly unavailable; no
+tolerance or separation rule is part of the current normative specification.
+
 The mathematical/specification boundary remains v0. Adapter wire protocols are
 separately versioned:
 

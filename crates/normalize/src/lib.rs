@@ -16,10 +16,12 @@ use inferspec_protocol::{
 use inferspec_runner::{ContainmentMechanism, RunSuccess};
 use inferspec_schema::canonical_json;
 use inferspec_schema::{
-    BlobDigest, CaseSpec, FixtureId, ModelSpec, ProfileId, RunId, ScenarioKind, ScenarioSpec,
+    BlobDigest, CaseSpec, FixtureId, ModelSpec, RunId, ScenarioKind, ScenarioSpec,
 };
 use serde::Serialize;
 use thiserror::Error;
+
+pub use inferspec_schema::ProfileId;
 
 /// Frozen observation families in the v0 logical ABI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
