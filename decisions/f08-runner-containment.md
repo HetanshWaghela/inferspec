@@ -29,8 +29,10 @@ Exact containment semantics:
 - A requested hard memory limit runs only with a Job Object or enforceable cgroup v2. Unsupported
   or unenforceable requests return `ContainmentUnavailable` before the adapter starts.
 - The temporary-area cap is a runner monitor with a 10 ms sampling interval plus a mandatory final
-  scan. It is not a filesystem quota. Crossing the cap terminates the process tree and returns
-  `TempLimit`; metadata or special-file ambiguity fails closed.
+  scan. It is not a filesystem quota. Each directory entry consumes at least 4 KiB of the same
+  `temp_bytes` budget, traversal depth is capped at 64, and monitor cancellation is checked during
+  traversal. Crossing any cap terminates the process tree and returns `TempLimit`; metadata or
+  special-file ambiguity fails closed.
 - Output capture uses `max(stdout_limit, stderr_limit)` as the bounded in-memory backend ceiling,
   then enforces the distinct lower per-stream ceilings before parsing. Raw stdout overflow and
   line-drained stderr overflow remain separately classified.

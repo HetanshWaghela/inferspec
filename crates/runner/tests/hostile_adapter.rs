@@ -185,6 +185,31 @@ fn temp_flood_is_stopped_and_private_run_directory_is_cleaned() {
 }
 
 #[test]
+fn empty_entry_flood_is_bounded_and_cleaned() {
+    let marker_root = tempfile::tempdir().unwrap();
+    let marker = marker_root.path().join("run-path");
+    let fixture = empty_fixture();
+    let program = AdapterProgram::new(
+        hostile_binary(),
+        [
+            OsString::from("temp-entry-flood"),
+            marker.as_os_str().to_owned(),
+        ],
+    )
+    .unwrap();
+    let started = Instant::now();
+    assert_eq!(
+        Runner::new(limits())
+            .execute(&program, fixture.path())
+            .unwrap_err(),
+        RunFailure::TempLimit
+    );
+    assert!(started.elapsed() < Duration::from_secs(3));
+    let run_path = PathBuf::from(fs::read_to_string(marker).unwrap());
+    assert!(!run_path.exists());
+}
+
+#[test]
 fn timeout_tears_down_descendants_before_cleanup() {
     let marker_root = tempfile::tempdir().unwrap();
     let run_marker = marker_root.path().join("run-path");

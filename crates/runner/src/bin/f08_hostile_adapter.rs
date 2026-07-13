@@ -149,6 +149,16 @@ fn main() -> ExitCode {
             thread::sleep(Duration::from_secs(60));
             ExitCode::SUCCESS
         }
+        "temp-entry-flood" => {
+            if let Some(marker) = env::args().nth(2) {
+                fs::write(marker, env::temp_dir().to_string_lossy().as_bytes()).unwrap();
+            }
+            for index in 0..1024_u32 {
+                fs::write(env::temp_dir().join(format!("empty-{index}")), []).unwrap();
+            }
+            thread::sleep(Duration::from_secs(60));
+            ExitCode::SUCCESS
+        }
         "descendant" => {
             let run_marker = env::args().nth(2).unwrap();
             let heartbeat = env::args().nth(3).unwrap();

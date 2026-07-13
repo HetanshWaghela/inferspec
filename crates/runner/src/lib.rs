@@ -32,6 +32,8 @@ const EXECUTE_REQUEST: &str = "execute";
 const FIXTURE_DIRECTORY: &str = "fixture";
 const BLOB_DIRECTORY: &str = "blobs";
 const MONITOR_INTERVAL: Duration = Duration::from_millis(10);
+const TEMP_ENTRY_ACCOUNTING_BYTES: u64 = 4 * 1024;
+const MAX_TEMP_TREE_DEPTH: usize = 64;
 
 /// Invalid runner-limit configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -338,9 +340,7 @@ impl Runner {
             .ok()
             .map(|bundle| bundle.id());
         fs::create_dir(run_directory.join(BLOB_DIRECTORY)).map_err(|_| RunFailure::Temp)?;
-        if directory_size(run_directory).map_err(|_| RunFailure::Temp)? > self.limits.temp_bytes {
-            return Err(RunFailure::TempLimit);
-        }
+        directory_usage(run_directory, self.limits.temp_bytes, None).map_err(tree_scan_failure)?;
 
         let group = Arc::new(create_group(self.limits.hard_memory_bytes)?);
         let containment = containment_mechanism(group.mechanism())?;
@@ -377,13 +377,16 @@ impl Runner {
         });
         let teardown = group.kill_all();
         let monitor_result = monitor.stop();
-        let final_size = directory_size(run_directory).map_err(|_| RunFailure::Temp)?;
-        if monitor_result == MonitorResult::Limit || final_size > self.limits.temp_bytes {
+        let final_usage = directory_usage(run_directory, self.limits.temp_bytes, None);
+        if monitor_result == MonitorResult::Limit
+            || matches!(&final_usage, Err(TreeScanError::Limit))
+        {
             return Err(RunFailure::TempLimit);
         }
         if monitor_result == MonitorResult::Io {
             return Err(RunFailure::Temp);
         }
+        final_usage.map_err(tree_scan_failure)?;
         if teardown.is_err() {
             return Err(RunFailure::ContainmentUnavailable {
                 limit: ContainmentLimit::ProcessTree,
@@ -412,11 +415,12 @@ impl Runner {
         }
 
         let (handshake, events) = parse_output(output.stdout(), self.limits.frame_bytes)?;
-        if directory_size(&run_directory.join(BLOB_DIRECTORY)).map_err(|_| RunFailure::Blob)?
-            > self.limits.blob_bytes
-        {
-            return Err(RunFailure::Blob);
-        }
+        directory_usage(
+            &run_directory.join(BLOB_DIRECTORY),
+            self.limits.blob_bytes,
+            None,
+        )
+        .map_err(|_| RunFailure::Blob)?;
         let blobs = capture_blobs(run_directory, &events, self.limits.blob_bytes)?;
         Ok(RunSuccess {
             fixture_id,
@@ -533,27 +537,29 @@ fn capture_blobs(
     events: &[ServerMessage],
     limit: u64,
 ) -> Result<BTreeMap<String, Vec<u8>>, RunFailure> {
-    let mut references = Vec::new();
+    let mut references = BTreeMap::new();
     for event in events {
-        match event {
-            ServerMessage::Observation { values, .. } => references.push(values),
-            ServerMessage::Complete { token_ids, .. } => references.push(token_ids),
+        let reference = match event {
+            ServerMessage::Observation { values, .. } => values,
+            ServerMessage::Complete { token_ids, .. } => token_ids,
             ServerMessage::Handshake { .. } | ServerMessage::Error { .. } => {
                 return Err(RunFailure::Malformed);
             }
+        };
+        let path = reference.path().as_str();
+        if !path.starts_with("blobs/") {
+            return Err(RunFailure::Blob);
+        }
+        if let Some(existing) = references.insert(path.to_owned(), reference)
+            && existing != reference
+        {
+            return Err(RunFailure::Blob);
         }
     }
 
     let mut total = 0_u64;
     let mut blobs = BTreeMap::new();
-    for reference in references {
-        let path = reference.path().as_str();
-        if !path.starts_with("blobs/") {
-            return Err(RunFailure::Blob);
-        }
-        if blobs.contains_key(path) {
-            continue;
-        }
+    for (path, reference) in references {
         let host_path = confined_regular_file(run_directory, reference.path())?;
         let metadata = fs::symlink_metadata(&host_path).map_err(|_| RunFailure::Blob)?;
         let length = metadata.len();
@@ -565,7 +571,7 @@ fn capture_blobs(
         if BlobDigest::digest(&bytes) != reference.digest() {
             return Err(RunFailure::Blob);
         }
-        blobs.insert(path.to_owned(), bytes);
+        blobs.insert(path, bytes);
     }
     Ok(blobs)
 }
@@ -622,34 +628,33 @@ fn copy_tree(source: &Path, destination: &Path, limit: u64) -> Result<(), RunFai
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
         return Err(RunFailure::Temp);
     }
-    let mut copied = 0_u64;
-    copy_tree_accumulated(source, destination, limit, &mut copied)
+    let mut budget = TempBudget::new(limit);
+    copy_tree_accumulated(source, destination, 0, &mut budget)
 }
 
 fn copy_tree_accumulated(
     source: &Path,
     destination: &Path,
-    limit: u64,
-    copied: &mut u64,
+    depth: usize,
+    budget: &mut TempBudget,
 ) -> Result<(), RunFailure> {
+    if depth > MAX_TEMP_TREE_DEPTH {
+        return Err(RunFailure::TempLimit);
+    }
     fs::create_dir(destination).map_err(|_| RunFailure::Temp)?;
-    let mut entries = fs::read_dir(source)
-        .map_err(|_| RunFailure::Temp)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| RunFailure::Temp)?;
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(source).map_err(|_| RunFailure::Temp)? {
+        budget.charge_entry()?;
+        entries.push(entry.map_err(|_| RunFailure::Temp)?);
+    }
     entries.sort_by_key(fs::DirEntry::file_name);
     for entry in entries {
         let kind = entry.file_type().map_err(|_| RunFailure::Temp)?;
         let target = destination.join(entry.file_name());
         if kind.is_dir() {
-            copy_tree_accumulated(&entry.path(), &target, limit, copied)?;
+            copy_tree_accumulated(&entry.path(), &target, depth + 1, budget)?;
         } else if kind.is_file() {
-            *copied = copied
-                .checked_add(entry.metadata().map_err(|_| RunFailure::Temp)?.len())
-                .ok_or(RunFailure::TempLimit)?;
-            if *copied > limit {
-                return Err(RunFailure::TempLimit);
-            }
+            budget.charge_file(entry.metadata().map_err(|_| RunFailure::Temp)?.len())?;
             fs::copy(entry.path(), target).map_err(|_| RunFailure::Temp)?;
         } else {
             return Err(RunFailure::Temp);
@@ -658,30 +663,114 @@ fn copy_tree_accumulated(
     Ok(())
 }
 
-fn directory_size(root: &Path) -> std::io::Result<u64> {
-    let mut total = 0_u64;
-    let mut pending = vec![root.to_path_buf()];
-    while let Some(directory) = pending.pop() {
-        for entry in fs::read_dir(directory)? {
-            let entry = entry?;
-            let kind = entry.file_type()?;
-            if kind.is_dir() {
-                pending.push(entry.path());
-            } else if kind.is_file() {
-                total = total
-                    .checked_add(entry.metadata()?.len())
-                    .ok_or_else(|| std::io::Error::other("directory size overflow"))?;
+#[derive(Debug)]
+struct TempBudget {
+    used: u64,
+    entries: u64,
+    limit: u64,
+    entry_limit: u64,
+    entry_charge: u64,
+}
+
+impl TempBudget {
+    const fn new(limit: u64) -> Self {
+        Self {
+            used: 0,
+            entries: 0,
+            limit,
+            entry_limit: limit.div_ceil(TEMP_ENTRY_ACCOUNTING_BYTES),
+            entry_charge: if limit < TEMP_ENTRY_ACCOUNTING_BYTES {
+                limit
             } else {
-                return Err(std::io::Error::other("nonregular run-directory entry"));
+                TEMP_ENTRY_ACCOUNTING_BYTES
+            },
+        }
+    }
+
+    fn charge_entry(&mut self) -> Result<(), RunFailure> {
+        self.entries = self.entries.checked_add(1).ok_or(RunFailure::TempLimit)?;
+        if self.entries > self.entry_limit {
+            return Err(RunFailure::TempLimit);
+        }
+        self.used = self
+            .used
+            .checked_add(self.entry_charge)
+            .ok_or(RunFailure::TempLimit)?;
+        self.check_limit()
+    }
+
+    fn charge_file(&mut self, length: u64) -> Result<(), RunFailure> {
+        self.used = self
+            .used
+            .checked_add(length.saturating_sub(self.entry_charge))
+            .ok_or(RunFailure::TempLimit)?;
+        self.check_limit()
+    }
+
+    fn check_limit(&self) -> Result<(), RunFailure> {
+        (self.used <= self.limit)
+            .then_some(())
+            .ok_or(RunFailure::TempLimit)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum TreeScanError {
+    Io,
+    Limit,
+    Cancelled,
+}
+
+fn directory_usage(
+    root: &Path,
+    limit: u64,
+    stop: Option<&AtomicBool>,
+) -> Result<u64, TreeScanError> {
+    let mut budget = TempBudget::new(limit);
+    let mut pending = vec![(root.to_path_buf(), 0_usize)];
+    while let Some((directory, depth)) = pending.pop() {
+        if stop.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+            return Err(TreeScanError::Cancelled);
+        }
+        if depth > MAX_TEMP_TREE_DEPTH {
+            return Err(TreeScanError::Limit);
+        }
+        for entry in fs::read_dir(directory).map_err(|_| TreeScanError::Io)? {
+            if stop.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+                return Err(TreeScanError::Cancelled);
+            }
+            let entry = entry.map_err(|_| TreeScanError::Io)?;
+            budget.charge_entry().map_err(|_| TreeScanError::Limit)?;
+            let kind = entry.file_type().map_err(|_| TreeScanError::Io)?;
+            if kind.is_dir() {
+                pending.push((entry.path(), depth + 1));
+            } else if kind.is_file() {
+                budget
+                    .charge_file(entry.metadata().map_err(|_| TreeScanError::Io)?.len())
+                    .map_err(|_| TreeScanError::Limit)?;
+            } else {
+                return Err(TreeScanError::Io);
             }
         }
     }
-    Ok(total)
+    Ok(budget.used)
+}
+
+const fn tree_scan_failure(error: TreeScanError) -> RunFailure {
+    match error {
+        TreeScanError::Limit => RunFailure::TempLimit,
+        TreeScanError::Io | TreeScanError::Cancelled => RunFailure::Temp,
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{RunFailure, finish_run};
+    use inferspec_protocol::{
+        BlobRef, DType, Layout, PortablePath, RequestId, ServerMessage, StorageKind,
+    };
+    use inferspec_schema::BlobDigest;
+
+    use super::{RunFailure, capture_blobs, finish_run};
 
     #[test]
     fn cleanup_failure_is_typed_and_overrides_the_run_outcome() {
@@ -693,6 +782,43 @@ mod tests {
                 Err(RunFailure::Cleanup)
             );
         }
+    }
+
+    #[test]
+    fn duplicate_blob_paths_require_identical_metadata() {
+        let blob = |bytes: &[u8]| {
+            BlobRef::new(
+                BlobDigest::digest(bytes),
+                8,
+                DType::F64,
+                vec![1],
+                Layout::RowMajor,
+                StorageKind::File,
+                PortablePath::new("blobs/shared.f64le").unwrap(),
+            )
+            .unwrap()
+        };
+        let events = [
+            ServerMessage::observation(
+                RequestId::new("execute").unwrap(),
+                0,
+                "logits",
+                0,
+                blob(&0_f64.to_le_bytes()),
+            ),
+            ServerMessage::observation(
+                RequestId::new("execute").unwrap(),
+                1,
+                "filtered_logits",
+                0,
+                blob(&1_f64.to_le_bytes()),
+            ),
+        ];
+        let run_directory = tempfile::tempdir().unwrap();
+        assert_eq!(
+            capture_blobs(run_directory.path(), &events, 16),
+            Err(RunFailure::Blob)
+        );
     }
 }
 
@@ -718,13 +844,14 @@ impl TempMonitor {
         let thread = thread::spawn(move || {
             let mut consecutive_errors = 0_u8;
             while !stop_for_thread.load(Ordering::Acquire) {
-                match directory_size(&root) {
-                    Ok(size) if size > limit => {
+                match directory_usage(&root, limit, Some(&stop_for_thread)) {
+                    Err(TreeScanError::Limit) => {
                         result_for_thread.store(1, Ordering::Release);
                         let _ = group.kill_all();
                         return;
                     }
-                    Err(_) => {
+                    Err(TreeScanError::Cancelled) => return,
+                    Err(TreeScanError::Io) => {
                         consecutive_errors = consecutive_errors.saturating_add(1);
                         if consecutive_errors >= 3 {
                             result_for_thread.store(2, Ordering::Release);
