@@ -617,31 +617,8 @@ fn copy_tree(source: &Path, destination: &Path, limit: u64) -> Result<(), RunFai
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
         return Err(RunFailure::Temp);
     }
-    fs::create_dir(destination).map_err(|_| RunFailure::Temp)?;
-    let mut entries = fs::read_dir(source)
-        .map_err(|_| RunFailure::Temp)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| RunFailure::Temp)?;
-    entries.sort_by_key(fs::DirEntry::file_name);
     let mut copied = 0_u64;
-    for entry in entries {
-        let kind = entry.file_type().map_err(|_| RunFailure::Temp)?;
-        let target = destination.join(entry.file_name());
-        if kind.is_dir() {
-            copy_tree_accumulated(&entry.path(), &target, limit, &mut copied)?;
-        } else if kind.is_file() {
-            copied = copied
-                .checked_add(entry.metadata().map_err(|_| RunFailure::Temp)?.len())
-                .ok_or(RunFailure::TempLimit)?;
-            if copied > limit {
-                return Err(RunFailure::TempLimit);
-            }
-            fs::copy(entry.path(), target).map_err(|_| RunFailure::Temp)?;
-        } else {
-            return Err(RunFailure::Temp);
-        }
-    }
-    Ok(())
+    copy_tree_accumulated(source, destination, limit, &mut copied)
 }
 
 fn copy_tree_accumulated(
