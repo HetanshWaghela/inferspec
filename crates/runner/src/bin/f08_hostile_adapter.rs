@@ -29,6 +29,12 @@ fn main() -> ExitCode {
             thread::sleep(Duration::from_secs(60));
             ExitCode::SUCCESS
         }
+        "memory-flood" => {
+            let bytes = vec![0xa5_u8; 256 * 1024 * 1024];
+            std::hint::black_box(&bytes);
+            thread::sleep(Duration::from_secs(60));
+            ExitCode::SUCCESS
+        }
         "reference" => inferspec_reference_adapter::serve_stdio(),
         "stdout-flood" => {
             let bytes = vec![b'x'; 4 * 1024 * 1024];
@@ -177,20 +183,6 @@ fn main() -> ExitCode {
             fs::remove_dir("blobs").unwrap();
             symlink(escape, "blobs").unwrap();
             thread::sleep(Duration::from_secs(60));
-            ExitCode::SUCCESS
-        }
-        #[cfg(unix)]
-        "cleanup-fail" => {
-            use std::os::unix::fs::PermissionsExt;
-
-            let marker = env::args().nth(2).unwrap();
-            fs::write(
-                marker,
-                env::current_dir().unwrap().to_string_lossy().as_bytes(),
-            )
-            .unwrap();
-            fs::create_dir("unreadable").unwrap();
-            fs::set_permissions("unreadable", fs::Permissions::from_mode(0o0)).unwrap();
             ExitCode::SUCCESS
         }
         _ => ExitCode::from(64),

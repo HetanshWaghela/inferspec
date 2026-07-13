@@ -247,7 +247,7 @@ fn symlink_escape_is_rejected_without_writing_outside_the_run_area() {
 fn hard_memory_never_silently_downgrades() {
     let memory = limits().with_hard_memory_limit(NonZeroU64::new(64 * 1024 * 1024).unwrap());
     let fixture = empty_fixture();
-    let outcome = Runner::new(memory).execute(&hostile("crash"), fixture.path());
+    let outcome = Runner::new(memory).execute(&hostile("memory-flood"), fixture.path());
     #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd"))]
     assert!(matches!(
         outcome,
@@ -283,37 +283,6 @@ fn reference_adapter_completes_semantically_and_blobs_are_captured() {
             | ContainmentMechanism::ProcessGroup
     ));
     drop(fixture_root);
-}
-
-#[cfg(unix)]
-#[test]
-fn cleanup_failure_is_typed_and_recoverable_by_the_host() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let marker_root = tempfile::tempdir().unwrap();
-    let marker = marker_root.path().join("run-path");
-    let fixture = empty_fixture();
-    let program = AdapterProgram::new(
-        hostile_binary(),
-        [
-            OsString::from("cleanup-fail"),
-            marker.as_os_str().to_owned(),
-        ],
-    )
-    .unwrap();
-    let outcome = Runner::new(limits()).execute(&program, fixture.path());
-    let run_path = PathBuf::from(fs::read_to_string(marker).unwrap());
-    if outcome == Err(RunFailure::Cleanup) {
-        fs::set_permissions(
-            run_path.join("unreadable"),
-            fs::Permissions::from_mode(0o700),
-        )
-        .unwrap();
-        fs::remove_dir_all(run_path).unwrap();
-    } else {
-        assert_eq!(outcome, Err(RunFailure::Malformed));
-        assert!(!run_path.exists());
-    }
 }
 
 fn build_reference_fixture() -> (tempfile::TempDir, PathBuf) {

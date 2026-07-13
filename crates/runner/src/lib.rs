@@ -323,10 +323,7 @@ impl Runner {
             .tempdir()
             .map_err(|_| RunFailure::Temp)?;
         let result = self.execute_in(program, fixture, run_directory.path());
-        if run_directory.close().is_err() {
-            return Err(RunFailure::Cleanup);
-        }
-        result
+        finish_run(result, || run_directory.close())
     }
 
     fn execute_in(
@@ -429,6 +426,14 @@ impl Runner {
             blobs,
         })
     }
+}
+
+fn finish_run<T>(
+    result: Result<T, RunFailure>,
+    cleanup: impl FnOnce() -> std::io::Result<()>,
+) -> Result<T, RunFailure> {
+    cleanup().map_err(|_| RunFailure::Cleanup)?;
+    result
 }
 
 fn create_group(memory: Option<NonZeroU64>) -> Result<ProcessGroup, RunFailure> {
@@ -672,6 +677,23 @@ fn directory_size(root: &Path) -> std::io::Result<u64> {
         }
     }
     Ok(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RunFailure, finish_run};
+
+    #[test]
+    fn cleanup_failure_is_typed_and_overrides_the_run_outcome() {
+        for result in [Ok(()), Err(RunFailure::Malformed)] {
+            assert_eq!(
+                finish_run(result, || Err(std::io::Error::other(
+                    "injected cleanup failure"
+                ))),
+                Err(RunFailure::Cleanup)
+            );
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
