@@ -481,15 +481,15 @@ fn copy_source_file(
             source.to_string_lossy().into_owned(),
         ));
     }
-    let destination_file = OpenOptions::new()
+    let mut destination_file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(destination)?;
     let (byte_length, digest) = copy_and_digest(
         BufReader::new(source_file),
-        BufWriter::new(destination_file),
+        BufWriter::new(&mut destination_file),
     )?;
-    File::open(destination)?.sync_all()?;
+    destination_file.sync_all()?;
     Ok(FileEntry {
         path: name.to_owned(),
         byte_length: byte_length.to_string(),
