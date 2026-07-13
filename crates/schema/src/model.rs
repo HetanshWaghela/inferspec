@@ -126,7 +126,7 @@ impl std::error::Error for ValidationErrors {}
 pub struct DenseLlamaGqaV0Input {
     /// Vocabulary size.
     pub vocab_size: u32,
-    /// Maximum number of token positions.
+    /// Maximum number of evaluated input positions and semantic cache slots.
     pub context_length: u32,
     /// Decoder block count.
     pub layer_count: u32,
@@ -403,33 +403,39 @@ fn tensor_at(model: &ModelSpec, index: u64) -> TensorSpec {
     let hidden = model.hidden_size();
     let kv_width = model.kv_head_count() * model.head_dim();
     if index == 0 {
-        return TensorSpec::new("token_embeddings.weight", vec![model.vocab_size(), hidden]);
+        return TensorSpec::new(
+            "model.embed_tokens.weight",
+            vec![model.vocab_size(), hidden],
+        );
     }
     let block_end = 1 + u64::from(model.layer_count()) * u64::from(TENSORS_PER_LAYER);
     if index < block_end {
         let offset = index - 1;
         let layer = offset / u64::from(TENSORS_PER_LAYER);
         let slot = offset % u64::from(TENSORS_PER_LAYER);
-        let prefix = format!("blocks.{layer}");
+        let prefix = format!("model.layers.{layer}");
         return match slot {
-            0 => TensorSpec::new(format!("{prefix}.attention_norm.weight"), vec![hidden]),
+            0 => TensorSpec::new(format!("{prefix}.input_layernorm.weight"), vec![hidden]),
             1 => TensorSpec::new(
-                format!("{prefix}.attention.q_proj.weight"),
+                format!("{prefix}.self_attn.q_proj.weight"),
                 vec![hidden, hidden],
             ),
             2 => TensorSpec::new(
-                format!("{prefix}.attention.k_proj.weight"),
+                format!("{prefix}.self_attn.k_proj.weight"),
                 vec![kv_width, hidden],
             ),
             3 => TensorSpec::new(
-                format!("{prefix}.attention.v_proj.weight"),
+                format!("{prefix}.self_attn.v_proj.weight"),
                 vec![kv_width, hidden],
             ),
             4 => TensorSpec::new(
-                format!("{prefix}.attention.o_proj.weight"),
+                format!("{prefix}.self_attn.o_proj.weight"),
                 vec![hidden, hidden],
             ),
-            5 => TensorSpec::new(format!("{prefix}.ffn_norm.weight"), vec![hidden]),
+            5 => TensorSpec::new(
+                format!("{prefix}.post_attention_layernorm.weight"),
+                vec![hidden],
+            ),
             6 => TensorSpec::new(
                 format!("{prefix}.mlp.gate_proj.weight"),
                 vec![model.intermediate_size(), hidden],
@@ -446,7 +452,7 @@ fn tensor_at(model: &ModelSpec, index: u64) -> TensorSpec {
         };
     }
     if index == block_end {
-        TensorSpec::new("final_norm.weight", vec![hidden])
+        TensorSpec::new("model.norm.weight", vec![hidden])
     } else {
         TensorSpec::new("lm_head.weight", vec![model.vocab_size(), hidden])
     }
@@ -636,14 +642,15 @@ impl CaseSpec {
                 }
                 ScenarioKind::Decode => {
                     if scenario.max_new_tokens.is_none_or(|steps| {
+                        let additional_consumed_positions = steps.get() - 1;
                         length
-                            .checked_add(steps.get())
-                            .is_none_or(|total| total > model.context_length())
+                            .checked_add(additional_consumed_positions)
+                            .is_none_or(|required| required > model.context_length())
                     }) {
                         errors.push(ValidationError::new(
                             "max_new_tokens",
                             ValidationCode::ContextExceeded,
-                            "prompt and continuation exceed model context length",
+                            "evaluated prompt and continuation inputs exceed model context length",
                         ));
                     }
                 }
