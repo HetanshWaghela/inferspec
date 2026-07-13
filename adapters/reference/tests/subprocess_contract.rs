@@ -218,11 +218,7 @@ fn execute_subprocess(fixture: &Fixture, tag: &str, expected: &ReferenceRun) -> 
                 let expected_observation = &expected.observations()[observation_index];
                 assert_eq!(logical_point, expected_observation.logical_point());
                 let family = ObservablePoint::from_logical_point(logical_point).unwrap();
-                assert!(
-                    CapabilityPredicate::reference_v0()
-                        .observable_points()
-                        .contains(&family)
-                );
+                assert!(CapabilityPredicate::reference_v0().supports_observation(family));
                 assert_eq!(*position, expected_observation.position());
                 assert_eq!(values.dtype(), DType::F64);
                 assert_eq!(values.layout(), Layout::RowMajor);
@@ -249,7 +245,10 @@ fn execute_subprocess(fixture: &Fixture, tag: &str, expected: &ReferenceRun) -> 
             } => {
                 assert_eq!(observation_index, expected.observations().len());
                 assert_eq!(*committed_positions, expected.committed_positions());
-                assert_eq!(state_digest.to_string(), expected.state_digest());
+                assert_eq!(
+                    state_digest.map(|digest| digest.to_string()).as_deref(),
+                    Some(expected.state_digest())
+                );
                 assert_eq!(token_ids.dtype(), DType::U32);
                 assert_eq!(
                     token_ids.shape(),
@@ -302,8 +301,8 @@ fn handshake(adapter: &mut Adapter, request: &str) {
         } => {
             assert_eq!(protocol_version, ADAPTER_PROTOCOL_VERSION);
             assert_eq!(actual, request_id);
-            assert_eq!(adapter_id, "inferspec.reference-subprocess.v0");
-            assert_eq!(evaluator_id, EVALUATOR_ID);
+            assert_eq!(adapter_id.as_str(), "inferspec.reference-subprocess.v1");
+            assert_eq!(evaluator_id.as_str(), EVALUATOR_ID);
             assert!(capabilities.supports_reference_v0_cpu_f32());
         }
         other => panic!("expected handshake response, got {other:?}"),

@@ -273,6 +273,7 @@ fn reference_adapter_completes_semantically_and_blobs_are_captured() {
         .execute(&adapter, &fixture_path)
         .expect("reference adapter must complete through the runner");
     assert!(!success.events().is_empty());
+    assert!(success.fixture_id().is_some());
     assert!(success.events().last().unwrap().is_terminal());
     assert!(!success.blobs().is_empty());
     assert!(matches!(

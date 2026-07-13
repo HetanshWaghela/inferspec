@@ -8,7 +8,7 @@ use inferspec_schema::BlobDigest;
 use crate::{BlobRef, PortablePath};
 
 /// Current adapter wire protocol version.
-pub const ADAPTER_PROTOCOL_VERSION: u32 = 0;
+pub const ADAPTER_PROTOCOL_VERSION: u32 = 1;
 
 /// A request identifier failure.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -45,6 +45,53 @@ impl RequestId {
 impl fmt::Display for RequestId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.0)
+    }
+}
+
+/// Stable adapter or evaluator implementation identifier.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(transparent)]
+pub struct ImplementationId(String);
+
+/// Invalid implementation-identity grammar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("implementation ID must contain 1 to 128 portable ASCII identifier characters")]
+pub struct ImplementationIdError;
+
+impl ImplementationId {
+    /// Constructs a bounded portable identity.
+    ///
+    /// # Errors
+    ///
+    /// Rejects empty, oversized, whitespace, Unicode, path, and shell syntax.
+    pub fn new(value: impl Into<String>) -> Result<Self, ImplementationIdError> {
+        let value = value.into();
+        let valid = (1..=128).contains(&value.len())
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
+        valid.then_some(Self(value)).ok_or(ImplementationIdError)
+    }
+
+    /// Returns the canonical wire value.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ImplementationId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for ImplementationId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Self::new(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
     }
 }
 
@@ -133,6 +180,60 @@ pub enum ObservablePoint {
     FilteredLogits,
 }
 
+/// Capability-declared semantic state observations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StateObservation {
+    /// Frozen R9 semantic KV-state digest.
+    SemanticKvDigestV0,
+}
+
+/// Declared position coverage for one observation family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PositionCoverage {
+    /// One observation at every evaluated position.
+    AllEvaluatedPositions,
+    /// One observation only at the final evaluated position.
+    FinalEvaluatedPosition,
+}
+
+/// One typed observation-family capability with exact position coverage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObservationCapability {
+    point: ObservablePoint,
+    position_coverage: PositionCoverage,
+}
+
+impl ObservationCapability {
+    /// Constructs a typed observation capability.
+    #[must_use]
+    pub const fn new(point: ObservablePoint, position_coverage: PositionCoverage) -> Self {
+        Self {
+            point,
+            position_coverage,
+        }
+    }
+
+    /// Returns the logical observation family.
+    #[must_use]
+    pub const fn point(self) -> ObservablePoint {
+        self.point
+    }
+
+    /// Returns the exact evaluated-position coverage.
+    #[must_use]
+    pub const fn position_coverage(self) -> PositionCoverage {
+        self.position_coverage
+    }
+}
+
+/// Invalid capability constraint sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("capability constraint sets must be canonical")]
+pub struct CapabilityError;
+
 impl ObservablePoint {
     /// Classifies one frozen reference logical-point name.
     #[must_use]
@@ -177,10 +278,56 @@ pub struct CapabilityPredicate {
     weight_dtypes: Vec<NumericType>,
     kv_dtypes: Vec<NumericType>,
     context_constraint: ContextConstraint,
-    observable_points: Vec<ObservablePoint>,
+    observations: Vec<ObservationCapability>,
+    state_observations: Vec<StateObservation>,
 }
 
 impl CapabilityPredicate {
+    /// Constructs a predicate from canonical sorted constraint sets.
+    ///
+    /// Value-domain sets must be nonempty, sorted, and unique. Observation
+    /// claims must be sorted, unique by family, and contain final logits.
+    /// Semantic-state sets may be empty but must remain sorted and unique.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CapabilityError`] when a set violates those invariants.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each orthogonal capability constraint remains explicit"
+    )]
+    pub fn new(
+        profile_versions: Vec<u32>,
+        architectures: Vec<Architecture>,
+        devices: Vec<Device>,
+        weight_dtypes: Vec<NumericType>,
+        kv_dtypes: Vec<NumericType>,
+        context_constraint: ContextConstraint,
+        observations: Vec<ObservationCapability>,
+        state_observations: Vec<StateObservation>,
+    ) -> Result<Self, CapabilityError> {
+        if !strict_set(&profile_versions)
+            || !strict_set(&architectures)
+            || !strict_set(&devices)
+            || !strict_set(&weight_dtypes)
+            || !strict_set(&kv_dtypes)
+            || !valid_observation_claims(&observations)
+            || !ordered_unique(&state_observations)
+        {
+            return Err(CapabilityError);
+        }
+        Ok(Self {
+            profile_versions,
+            architectures,
+            devices,
+            weight_dtypes,
+            kv_dtypes,
+            context_constraint,
+            observations,
+            state_observations,
+        })
+    }
+
     /// Returns the exact frozen-profile constraints of the scalar reference.
     #[must_use]
     pub fn reference_v0() -> Self {
@@ -191,7 +338,7 @@ impl CapabilityPredicate {
             weight_dtypes: vec![NumericType::F32],
             kv_dtypes: vec![NumericType::F64],
             context_constraint: ContextConstraint::ValidatedModelContext,
-            observable_points: vec![
+            observations: [
                 ObservablePoint::EmbeddingOutput,
                 ObservablePoint::AttentionNormOutput,
                 ObservablePoint::AttentionKey,
@@ -210,7 +357,10 @@ impl CapabilityPredicate {
                 ObservablePoint::FinalNormOutput,
                 ObservablePoint::FinalLogits,
                 ObservablePoint::FilteredLogits,
-            ],
+            ]
+            .map(|point| ObservationCapability::new(point, PositionCoverage::AllEvaluatedPositions))
+            .into(),
+            state_observations: vec![StateObservation::SemanticKvDigestV0],
         }
     }
 
@@ -222,14 +372,38 @@ impl CapabilityPredicate {
 
     /// Returns exact observable logical-point patterns.
     #[must_use]
-    pub fn observable_points(&self) -> &[ObservablePoint] {
-        &self.observable_points
+    pub fn observations(&self) -> &[ObservationCapability] {
+        &self.observations
+    }
+
+    /// Reports whether a point is declared with any position coverage.
+    #[must_use]
+    pub fn supports_observation(&self, point: ObservablePoint) -> bool {
+        self.observations.iter().any(|claim| claim.point == point)
+    }
+
+    /// Returns capability-declared semantic state observations.
+    #[must_use]
+    pub fn state_observations(&self) -> &[StateObservation] {
+        &self.state_observations
     }
 
     /// Reports whether this is exactly the scalar reference v0 CPU/f32 predicate.
     #[must_use]
     pub fn supports_reference_v0_cpu_f32(&self) -> bool {
         self == &Self::reference_v0()
+    }
+
+    /// Reports whether non-observation constraints exactly match v0 dense
+    /// scalar CPU/f32 execution. Observation and state coverage may vary.
+    #[must_use]
+    pub fn supports_v0_dense_cpu_f32_domain(&self) -> bool {
+        self.profile_versions == [0]
+            && self.architectures == [Architecture::DenseLlamaGqaV0]
+            && self.devices == [Device::Cpu]
+            && self.weight_dtypes == [NumericType::F32]
+            && self.kv_dtypes == [NumericType::F64]
+            && self.context_constraint == ContextConstraint::ValidatedModelContext
     }
 
     /// Reports whether a profile version satisfies this predicate.
@@ -253,7 +427,8 @@ impl<'de> Deserialize<'de> for CapabilityPredicate {
             weight_dtypes: Vec<NumericType>,
             kv_dtypes: Vec<NumericType>,
             context_constraint: ContextConstraint,
-            observable_points: Vec<ObservablePoint>,
+            observations: Vec<ObservationCapability>,
+            state_observations: Vec<StateObservation>,
         }
 
         let wire = Wire::deserialize(deserializer)?;
@@ -262,10 +437,11 @@ impl<'de> Deserialize<'de> for CapabilityPredicate {
             || !strict_set(&wire.devices)
             || !strict_set(&wire.weight_dtypes)
             || !strict_set(&wire.kv_dtypes)
-            || !strict_set(&wire.observable_points)
+            || !valid_observation_claims(&wire.observations)
+            || !ordered_unique(&wire.state_observations)
         {
             return Err(serde::de::Error::custom(
-                "capability constraint sets must be nonempty, sorted, and unique",
+                "capability constraint sets are not canonical",
             ));
         }
         Ok(Self {
@@ -275,13 +451,34 @@ impl<'de> Deserialize<'de> for CapabilityPredicate {
             weight_dtypes: wire.weight_dtypes,
             kv_dtypes: wire.kv_dtypes,
             context_constraint: wire.context_constraint,
-            observable_points: wire.observable_points,
+            observations: wire.observations,
+            state_observations: wire.state_observations,
         })
     }
 }
 
 fn strict_set<T: Ord>(values: &[T]) -> bool {
     !values.is_empty() && values.windows(2).all(|pair| pair[0] < pair[1])
+}
+
+fn ordered_unique<T: Ord>(values: &[T]) -> bool {
+    values.windows(2).all(|pair| pair[0] < pair[1])
+}
+
+fn valid_observation_claims(values: &[ObservationCapability]) -> bool {
+    values
+        .iter()
+        .any(|claim| claim.point == ObservablePoint::FinalLogits)
+        && values.windows(2).all(|pair| pair[0].point < pair[1].point)
+}
+
+fn deserialize_present_optional_digest<'de, D>(
+    deserializer: D,
+) -> Result<Option<BlobDigest>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    BlobDigest::deserialize(deserializer).map(Some)
 }
 
 /// Client-to-adapter control message.
@@ -401,9 +598,9 @@ pub enum ServerMessage {
         /// Correlation identifier from the request.
         request_id: RequestId,
         /// Stable adapter implementation identifier.
-        adapter_id: String,
+        adapter_id: ImplementationId,
         /// Stable evaluator semantics identifier.
-        evaluator_id: String,
+        evaluator_id: ImplementationId,
         /// Exact supported constraint predicate.
         capabilities: CapabilityPredicate,
     },
@@ -431,7 +628,12 @@ pub enum ServerMessage {
         /// Evaluated cache positions.
         committed_positions: u32,
         /// Lowercase BLAKE3 semantic-state digest.
-        state_digest: BlobDigest,
+        #[serde(
+            default,
+            deserialize_with = "deserialize_present_optional_digest",
+            skip_serializing_if = "Option::is_none"
+        )]
+        state_digest: Option<BlobDigest>,
     },
     /// Typed terminal execution failure.
     Error {
@@ -449,12 +651,12 @@ pub enum ServerMessage {
 impl ServerMessage {
     /// Constructs the reference adapter handshake.
     #[must_use]
-    pub fn reference_handshake(request_id: RequestId, evaluator_id: &str) -> Self {
+    pub fn reference_handshake(request_id: RequestId, evaluator_id: ImplementationId) -> Self {
         Self::Handshake {
             protocol_version: ADAPTER_PROTOCOL_VERSION,
             request_id,
-            adapter_id: "inferspec.reference-subprocess.v0".to_owned(),
-            evaluator_id: evaluator_id.to_owned(),
+            adapter_id: ImplementationId("inferspec.reference-subprocess.v1".to_owned()),
+            evaluator_id,
             capabilities: CapabilityPredicate::reference_v0(),
         }
     }
@@ -484,7 +686,7 @@ impl ServerMessage {
         sequence: u32,
         token_ids: BlobRef,
         committed_positions: u32,
-        state_digest: BlobDigest,
+        state_digest: Option<BlobDigest>,
     ) -> Self {
         Self::Complete {
             request_id,

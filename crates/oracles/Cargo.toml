@@ -9,3 +9,5 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[dependencies]
+inferspec-normalize = { path = "../normalize", version = "=0.1.0" }

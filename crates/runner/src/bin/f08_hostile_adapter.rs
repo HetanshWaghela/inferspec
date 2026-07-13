@@ -202,7 +202,7 @@ fn handshake(output: &mut impl Write) {
         output,
         &ServerMessage::reference_handshake(
             RequestId::new("handshake").unwrap(),
-            "inferspec.hostile-test.v0",
+            inferspec_protocol::ImplementationId::new("inferspec.hostile-test.v1").unwrap(),
         ),
         FRAME_LIMIT,
     )

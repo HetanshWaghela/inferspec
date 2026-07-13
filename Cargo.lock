@@ -229,10 +229,25 @@ version = "0.1.0"
 [[package]]
 name = "inferspec-normalize"
 version = "0.1.0"
+dependencies = [
+ "blake3",
+ "inferspec-fixture",
+ "inferspec-protocol",
+ "inferspec-reference-adapter",
+ "inferspec-runner",
+ "inferspec-schema",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
 
 [[package]]
 name = "inferspec-oracles"
 version = "0.1.0"
+dependencies = [
+ "inferspec-normalize",
+]
 
 [[package]]
 name = "inferspec-protocol"

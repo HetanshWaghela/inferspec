@@ -7,8 +7,9 @@ use std::process::ExitCode;
 
 use inferspec_fixture::{FixtureBundle, SCENARIO_CANONICAL_JSON};
 use inferspec_protocol::{
-    AdapterErrorCode, BlobRef, CapabilityPredicate, ClientMessage, DType, Layout, ObservablePoint,
-    PortablePath, RequestId, ServerMessage, SessionState, StorageKind, read_message, write_message,
+    AdapterErrorCode, BlobRef, CapabilityPredicate, ClientMessage, DType, ImplementationId, Layout,
+    ObservablePoint, PortablePath, RequestId, ServerMessage, SessionState, StorageKind,
+    read_message, write_message,
 };
 use inferspec_reference::{EVALUATOR_ID, ReferenceModel, ReferenceRun};
 use inferspec_schema::canonical_json;
@@ -66,7 +67,10 @@ fn serve() -> Result<(), AdapterFailure> {
         match message {
             ClientMessage::Handshake { request_id, .. } => write_server(
                 &mut output,
-                &ServerMessage::reference_handshake(request_id, EVALUATOR_ID),
+                &ServerMessage::reference_handshake(
+                    request_id,
+                    ImplementationId::new(EVALUATOR_ID).expect("frozen evaluator ID is valid"),
+                ),
             )?,
             ClientMessage::Execute {
                 request_id,
@@ -152,7 +156,7 @@ fn encode_run(
     for (index, observation) in run.observations().iter().enumerate() {
         let point = ObservablePoint::from_logical_point(observation.logical_point())
             .ok_or(AdapterFailure::Output)?;
-        if !capabilities.observable_points().contains(&point) {
+        if !capabilities.supports_observation(point) {
             return Err(AdapterFailure::Output);
         }
         let bytes = observation
@@ -200,7 +204,7 @@ fn encode_run(
         sequence,
         token_blob,
         run.committed_positions(),
-        state_digest,
+        Some(state_digest),
     ));
     Ok(events)
 }

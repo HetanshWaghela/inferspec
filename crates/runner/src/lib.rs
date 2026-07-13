@@ -15,11 +15,12 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::thread;
 use std::time::Duration;
 
+use inferspec_fixture::FixtureBundle;
 use inferspec_protocol::{
     ADAPTER_PROTOCOL_VERSION, AdapterErrorCode, BlobRef, ClientMessage, FrameError, PortablePath,
     RequestId, ServerEvent, ServerMessage, read_message, write_message,
 };
-use inferspec_schema::BlobDigest;
+use inferspec_schema::{BlobDigest, FixtureId};
 use processkit::{
     Command, Error as ProcessError, Mechanism, OutputBufferPolicy, OverflowMode, ProcessGroup,
     ProcessGroupOptions, Stdin,
@@ -229,6 +230,7 @@ pub enum RunFailure {
 /// Successful protocol execution captured before private-directory cleanup.
 #[derive(Clone, PartialEq, Eq)]
 pub struct RunSuccess {
+    fixture_id: Option<FixtureId>,
     containment: ContainmentMechanism,
     handshake: ServerMessage,
     events: Vec<ServerMessage>,
@@ -239,6 +241,7 @@ impl fmt::Debug for RunSuccess {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("RunSuccess")
+            .field("fixture_id", &self.fixture_id)
             .field("containment", &self.containment)
             .field("handshake", &self.handshake)
             .field("events", &self.events)
@@ -248,6 +251,13 @@ impl fmt::Debug for RunSuccess {
 }
 
 impl RunSuccess {
+    /// Returns the identity of the verified private fixture copy, when the
+    /// input was a canonical fixture bundle.
+    #[must_use]
+    pub const fn fixture_id(&self) -> Option<FixtureId> {
+        self.fixture_id
+    }
+
     /// Returns the actual process-tree containment mechanism used for this run.
     #[must_use]
     pub const fn containment(&self) -> ContainmentMechanism {
@@ -327,6 +337,9 @@ impl Runner {
     ) -> Result<RunSuccess, RunFailure> {
         let fixture_copy = run_directory.join(FIXTURE_DIRECTORY);
         copy_tree(fixture, &fixture_copy, self.limits.temp_bytes)?;
+        let fixture_id = FixtureBundle::open(&fixture_copy)
+            .ok()
+            .map(|bundle| bundle.id());
         fs::create_dir(run_directory.join(BLOB_DIRECTORY)).map_err(|_| RunFailure::Temp)?;
         if directory_size(run_directory).map_err(|_| RunFailure::Temp)? > self.limits.temp_bytes {
             return Err(RunFailure::TempLimit);
@@ -409,6 +422,7 @@ impl Runner {
         }
         let blobs = capture_blobs(run_directory, &events, self.limits.blob_bytes)?;
         Ok(RunSuccess {
+            fixture_id,
             containment,
             handshake,
             events,

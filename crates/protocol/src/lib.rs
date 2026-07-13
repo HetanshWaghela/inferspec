@@ -11,8 +11,9 @@ mod session;
 pub use blob::{BlobError, BlobRef, DType, Layout, PathError, PortablePath, StorageKind};
 pub use frame::{FrameError, read_message, write_message};
 pub use message::{
-    ADAPTER_PROTOCOL_VERSION, AdapterErrorCode, Architecture, CapabilityPredicate, ClientMessage,
-    ContextConstraint, Device, NumericType, ObservablePoint, RequestId, RequestIdError,
-    ServerMessage,
+    ADAPTER_PROTOCOL_VERSION, AdapterErrorCode, Architecture, CapabilityError, CapabilityPredicate,
+    ClientMessage, ContextConstraint, Device, ImplementationId, ImplementationIdError, NumericType,
+    ObservablePoint, ObservationCapability, PositionCoverage, RequestId, RequestIdError,
+    ServerMessage, StateObservation,
 };
 pub use session::{ServerEvent, SessionError, SessionState};
