@@ -1064,7 +1064,7 @@ struct ExecutionContextRecord<'a> {
     environment_digest: String,
     dispatch_digest: String,
     advertised: Vec<IdentityCapability>,
-    state_capabilities: Vec<&'static str>,
+    state_capabilities: Vec<IdentityStateCapability>,
 }
 
 #[derive(Serialize)]
@@ -1082,6 +1082,12 @@ struct RunIdentityRecord<'a> {
 struct IdentityCapability {
     family: ObservationFamily,
     position_coverage: ObservationCoverage,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum IdentityStateCapability {
+    SemanticKvDigestV0,
 }
 
 fn build_execution_context_id(
@@ -1115,7 +1121,7 @@ fn build_execution_context_id(
             })
             .collect(),
         state_capabilities: if state_capability {
-            vec!["semantic_kv_digest_v0"]
+            vec![IdentityStateCapability::SemanticKvDigestV0]
         } else {
             Vec::new()
         },
