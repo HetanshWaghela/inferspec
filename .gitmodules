@@ -1,0 +1,4 @@
+[submodule "adapters/llama-cpp/vendor/llama.cpp"]
+	path = adapters/llama-cpp/vendor/llama.cpp
+	url = https://github.com/ggml-org/llama.cpp.git
+	shallow = true
