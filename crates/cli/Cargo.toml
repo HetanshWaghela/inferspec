@@ -12,4 +12,3 @@ workspace = true
 [[bin]]
 name = "inferspec"
 path = "src/main.rs"
-
