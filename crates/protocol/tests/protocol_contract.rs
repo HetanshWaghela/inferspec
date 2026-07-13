@@ -20,7 +20,7 @@ fn frame_prefix_and_canonical_payload_are_exact() {
     let mut bytes = Vec::new();
     write_message(&mut bytes, &message, LIMIT).unwrap();
 
-    let payload = br#"{"kind":"handshake","protocol_version":1,"request_id":"request-1"}"#;
+    let payload = br#"{"kind":"handshake","protocol_version":2,"request_id":"request-1"}"#;
     assert_eq!(
         &bytes[..4],
         &u32::try_from(payload.len()).unwrap().to_be_bytes()
@@ -324,6 +324,102 @@ fn capability_claims_are_constraints_and_match_only_the_frozen_profile() {
             Vec::new(),
         )
         .is_err()
+    );
+}
+
+#[test]
+fn protocol_v2_adds_only_the_exact_llama_cpp_b9986_constraint() {
+    assert_eq!(ADAPTER_PROTOCOL_VERSION, 2);
+    let capability = CapabilityPredicate::new(
+        vec![0],
+        vec![Architecture::DenseLlamaGqaV0],
+        vec![Device::Cpu],
+        vec![NumericType::F32],
+        vec![NumericType::F32],
+        ContextConstraint::StockLlamaCppB9986V0,
+        vec![ObservationCapability::new(
+            ObservablePoint::FinalLogits,
+            PositionCoverage::FinalEvaluatedPosition,
+        )],
+        Vec::new(),
+    )
+    .unwrap();
+    assert!(capability.supports_v0_dense_cpu_f32_domain());
+
+    let case = |input: DenseLlamaGqaV0Input, tied_embeddings| {
+        let model = ModelSpec::dense_llama_gqa_v0(DenseLlamaGqaV0Input {
+            tied_embeddings,
+            ..input
+        })
+        .unwrap();
+        CaseSpec::new(model, ScenarioSpec::prefill(vec![0, 1]).unwrap()).unwrap()
+    };
+    let exact = DenseLlamaGqaV0Input {
+        vocab_size: 3,
+        context_length: 4,
+        layer_count: 1,
+        hidden_size: 4,
+        query_head_count: 2,
+        kv_head_count: 1,
+        intermediate_size: 6,
+        rms_norm_epsilon: 0.5,
+        rope_theta: 10_000.0,
+        tied_embeddings: false,
+    };
+    assert!(capability.supports_case(&case(exact.clone(), false)));
+    assert!(capability.supports_case(&case(exact.clone(), true)));
+
+    let unsupported = [
+        DenseLlamaGqaV0Input {
+            vocab_size: 4,
+            ..exact.clone()
+        },
+        DenseLlamaGqaV0Input {
+            context_length: 5,
+            ..exact.clone()
+        },
+        DenseLlamaGqaV0Input {
+            layer_count: 2,
+            ..exact.clone()
+        },
+        DenseLlamaGqaV0Input {
+            hidden_size: 8,
+            ..exact.clone()
+        },
+        DenseLlamaGqaV0Input {
+            query_head_count: 1,
+            ..exact.clone()
+        },
+        DenseLlamaGqaV0Input {
+            kv_head_count: 2,
+            ..exact.clone()
+        },
+        DenseLlamaGqaV0Input {
+            intermediate_size: 8,
+            ..exact.clone()
+        },
+        DenseLlamaGqaV0Input {
+            rms_norm_epsilon: 0.1,
+            ..exact.clone()
+        },
+        DenseLlamaGqaV0Input {
+            rope_theta: 10_000.1,
+            ..exact
+        },
+    ];
+    for input in unsupported {
+        assert!(!capability.supports_case(&case(input, false)));
+    }
+
+    let encoded = inferspec_schema::canonical_json::to_vec(&capability).unwrap();
+    assert!(
+        std::str::from_utf8(&encoded)
+            .unwrap()
+            .contains(r#""context_constraint":"stock_llama_cpp_b9986_v0""#)
+    );
+    assert_eq!(
+        inferspec_schema::canonical_json::from_slice::<CapabilityPredicate>(&encoded).unwrap(),
+        capability
     );
 }
 

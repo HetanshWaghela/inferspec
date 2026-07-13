@@ -8,7 +8,7 @@ use inferspec_schema::{BlobDigest, CaseSpec, ScenarioKind};
 use crate::{BlobRef, PortablePath};
 
 /// Current adapter wire protocol version.
-pub const ADAPTER_PROTOCOL_VERSION: u32 = 1;
+pub const ADAPTER_PROTOCOL_VERSION: u32 = 2;
 
 /// Largest model context accepted by the bounded stock Candle proof path.
 pub const STOCK_CANDLE_MAX_CONTEXT_LENGTH: u32 = 32_768;
@@ -143,6 +143,8 @@ pub enum ContextConstraint {
     ValidatedModelContext,
     /// The bounded stock Candle v0 subset, including resource and cache guards.
     StockCandleV0,
+    /// The exact tiny stock llama.cpp b9986 proof subset.
+    StockLlamaCppB9986V0,
 }
 
 impl ContextConstraint {
@@ -169,8 +171,28 @@ impl ContextConstraint {
                     })
                     && cache_safe
             }
+            Self::StockLlamaCppB9986V0 => {
+                let model = case.model();
+                model.vocab_size() == 3
+                    && model.context_length() == 4
+                    && model.layer_count() == 1
+                    && model.hidden_size() == 4
+                    && model.query_head_count() == 2
+                    && model.kv_head_count() == 1
+                    && model.intermediate_size() == 6
+                    && exactly_representable_f32(model.rms_norm_epsilon())
+                    && exactly_representable_f32(model.rope_theta())
+            }
         }
     }
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the predicate deliberately tests exact f64-to-f32 round-trip identity"
+)]
+fn exactly_representable_f32(value: f64) -> bool {
+    f64::from(value as f32).to_bits() == value.to_bits()
 }
 
 /// A logical observation family exposed by an adapter.
@@ -456,7 +478,9 @@ impl CapabilityPredicate {
             )
             && matches!(
                 self.context_constraint,
-                ContextConstraint::ValidatedModelContext | ContextConstraint::StockCandleV0
+                ContextConstraint::ValidatedModelContext
+                    | ContextConstraint::StockCandleV0
+                    | ContextConstraint::StockLlamaCppB9986V0
             )
     }
 

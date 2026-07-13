@@ -13,5 +13,7 @@ The mathematical/specification boundary remains v0. Adapter wire protocols are
 separately versioned:
 
 - `adapter-protocol-v0.md` archives the frozen F-07 wire contract;
-- `adapter-protocol-v1.md` is the current frozen F-09 wire contract, adding
-  exact observation position coverage and capability-declared optional state.
+- `adapter-protocol-v1.md` archives the frozen F-09 wire contract, adding
+  exact observation position coverage and capability-declared optional state;
+- `adapter-protocol-v2.md` is the current proof-spike successor. It adds only the exact
+  llama.cpp b9986 capability predicate needed for truthful negotiation.
