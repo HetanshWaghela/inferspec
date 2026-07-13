@@ -5,9 +5,10 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 
 use inferspec_fixture::{
-    BundleError, FixtureBundle, FixtureSources, FixtureStore, MODEL_SAFETENSORS,
-    PROVENANCE_CANONICAL_JSON, SCENARIO_CANONICAL_JSON,
+    BundleError, FixtureBundle, FixtureSources, FixtureStore, MANIFEST_CANONICAL_JSON,
+    MODEL_SAFETENSORS, PROVENANCE_CANONICAL_JSON, SCENARIO_CANONICAL_JSON,
 };
+use inferspec_schema::canonical_json::{CanonicalJsonError, MAX_CANONICAL_JSON_BYTES};
 use tempfile::TempDir;
 
 struct SourceFixture {
@@ -141,6 +142,29 @@ fn canonical_metadata_is_required_before_any_publication() {
         Err(BundleError::CanonicalJson(_))
     ));
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn oversized_control_documents_are_rejected_by_a_capped_reader() {
+    let source = source_fixture("oversized-control");
+    let root = tempfile::tempdir().unwrap();
+    let handle = FixtureStore::new(root.path())
+        .unwrap()
+        .publish(&source.sources)
+        .unwrap();
+    let manifest = fs::OpenOptions::new()
+        .write(true)
+        .open(handle.path().join(MANIFEST_CANONICAL_JSON))
+        .unwrap();
+    manifest
+        .set_len(u64::try_from(MAX_CANONICAL_JSON_BYTES).unwrap() + 1)
+        .unwrap();
+    assert!(matches!(
+        FixtureBundle::open(handle.path()),
+        Err(BundleError::CanonicalJson(
+            CanonicalJsonError::InputTooLarge
+        ))
+    ));
 }
 
 #[test]

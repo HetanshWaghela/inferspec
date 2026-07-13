@@ -5,7 +5,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
-use inferspec_schema::canonical_json::{self, CanonicalJsonError};
+use inferspec_schema::canonical_json::{self, CanonicalJsonError, MAX_CANONICAL_JSON_BYTES};
 use inferspec_schema::{BlobDigest, FixtureId, SPEC_VERSION};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -312,7 +312,7 @@ impl FixtureBundle {
         verify_inventory(&path)?;
 
         let manifest_path = path.join(MANIFEST_CANONICAL_JSON);
-        let manifest_bytes = fs::read(&manifest_path)?;
+        let manifest_bytes = read_control_document(&manifest_path)?;
         canonical_json::verify(&manifest_bytes)?;
         let manifest: Manifest = canonical_json::from_slice(&manifest_bytes)?;
         validate_manifest_header(&manifest)?;
@@ -400,16 +400,30 @@ fn validate_control_documents(sources: &FixtureSources) -> Result<(), BundleErro
 }
 
 fn validate_ordinary_json(path: &Path) -> Result<(), BundleError> {
-    let bytes = fs::read(path)?;
+    let bytes = read_control_document(path)?;
     let _: serde_json::Value = canonical_json::from_slice(&bytes)?;
     Ok(())
 }
 
 fn validate_json_files(path: &Path) -> Result<(), BundleError> {
-    canonical_json::verify(&fs::read(path.join(SCENARIO_CANONICAL_JSON))?)?;
-    canonical_json::verify(&fs::read(path.join(PROVENANCE_CANONICAL_JSON))?)?;
+    canonical_json::verify(&read_control_document(&path.join(SCENARIO_CANONICAL_JSON))?)?;
+    canonical_json::verify(&read_control_document(
+        &path.join(PROVENANCE_CANONICAL_JSON),
+    )?)?;
     validate_ordinary_json(&path.join(CONFIG_JSON))?;
     validate_ordinary_json(&path.join(TOKENIZER_JSON))
+}
+
+fn read_control_document(path: &Path) -> Result<Vec<u8>, BundleError> {
+    let file = File::open(path)?;
+    let limit =
+        u64::try_from(MAX_CANONICAL_JSON_BYTES).map_err(|_| CanonicalJsonError::InputTooLarge)?;
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_CANONICAL_JSON_BYTES {
+        return Err(CanonicalJsonError::InputTooLarge.into());
+    }
+    Ok(bytes)
 }
 
 fn validate_manifest_header(manifest: &Manifest) -> Result<(), BundleError> {
