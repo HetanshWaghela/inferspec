@@ -232,6 +232,8 @@ contract and does not imply that an engine must reproduce reference bits.
 All reference `sin`, `cos`, `exp`, `pow`, and `sqrt` evaluations use the pure-Rust `libm`
 dependency pinned exactly as `libm = "=0.2.16"`; host C libraries and platform intrinsics are not
 substitutes. `pow(rope_theta, -2*j/D)` evaluates R4's frequency.
+The Cargo dependency disables `libm` default features and enables `force-soft-floats`; the default
+`arch` feature is forbidden because it permits architecture-specific implementations.
 The evaluator computes integer `2*j`, converts it and `D` to binary64, divides and negates to form
 the exponent, calls `libm::pow`, converts absolute position `p` to binary64, and multiplies it by
 the frequency before calling `libm::sin` and `libm::cos`.
