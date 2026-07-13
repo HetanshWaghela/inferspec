@@ -258,8 +258,8 @@ fn hard_memory_never_silently_downgrades() {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     assert!(matches!(
         outcome,
-        Err(RunFailure::Crash { .. })
-            | Err(RunFailure::ContainmentUnavailable {
+        Err(RunFailure::Crash { .. }
+            | RunFailure::ContainmentUnavailable {
                 limit: ContainmentLimit::Memory
             })
     ));
