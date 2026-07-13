@@ -3,12 +3,21 @@ use std::fmt;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
-use inferspec_schema::BlobDigest;
+use inferspec_schema::{BlobDigest, CaseSpec, ScenarioKind};
 
 use crate::{BlobRef, PortablePath};
 
 /// Current adapter wire protocol version.
 pub const ADAPTER_PROTOCOL_VERSION: u32 = 1;
+
+/// Largest model context accepted by the bounded stock Candle proof path.
+pub const STOCK_CANDLE_MAX_CONTEXT_LENGTH: u32 = 32_768;
+
+/// Largest `query_heads * prompt_length^2` prefill work accepted by stock Candle.
+///
+/// The bound limits the conservative peak estimate to 64 MiB at sixteen bytes
+/// per attention element across scores, masking, and softmax intermediates.
+pub const STOCK_CANDLE_MAX_PREFILL_ATTENTION_ELEMENTS: u64 = 4_194_304;
 
 /// A request identifier failure.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -112,7 +121,7 @@ pub enum Architecture {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Device {
-    /// Host scalar CPU execution.
+    /// Host CPU execution.
     Cpu,
 }
 
@@ -120,18 +129,48 @@ pub enum Device {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NumericType {
-    /// IEEE 754 binary32 source weights.
+    /// IEEE 754 binary32 weights or operational state.
     F32,
-    /// IEEE 754 binary64 semantic cache and observations.
+    /// IEEE 754 binary64 operational state or canonical observations.
     F64,
 }
 
-/// Constraint on a fixture's validated context length.
+/// Constraint on a fixture's validated model and scenario domain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ContextConstraint {
     /// The reference accepts the fixture schema's own validated context bound.
     ValidatedModelContext,
+    /// The bounded stock Candle v0 subset, including resource and cache guards.
+    StockCandleV0,
+}
+
+impl ContextConstraint {
+    fn supports_case(self, case: &CaseSpec) -> bool {
+        match self {
+            Self::ValidatedModelContext => true,
+            Self::StockCandleV0 => {
+                let model = case.model();
+                let scenario = case.scenario();
+                let Ok(prompt_length) = u64::try_from(scenario.tokens().len()) else {
+                    return false;
+                };
+                let prefill_elements = u64::from(model.query_head_count())
+                    .checked_mul(prompt_length)
+                    .and_then(|elements| elements.checked_mul(prompt_length));
+                let cache_safe = scenario.kind() != ScenarioKind::Decode
+                    || scenario
+                        .max_new_tokens()
+                        .is_none_or(|steps| steps.get() == 1)
+                    || model.kv_head_count() <= model.context_length();
+                model.context_length() <= STOCK_CANDLE_MAX_CONTEXT_LENGTH
+                    && prefill_elements.is_some_and(|elements| {
+                        elements <= STOCK_CANDLE_MAX_PREFILL_ATTENTION_ELEMENTS
+                    })
+                    && cache_safe
+            }
+        }
+    }
 }
 
 /// A logical observation family exposed by an adapter.
@@ -372,6 +411,18 @@ impl CapabilityPredicate {
         &self.observations
     }
 
+    /// Returns the exact operational KV dtypes declared for this execution path.
+    #[must_use]
+    pub fn kv_dtypes(&self) -> &[NumericType] {
+        &self.kv_dtypes
+    }
+
+    /// Returns the declared context-length constraint.
+    #[must_use]
+    pub const fn context_constraint(&self) -> ContextConstraint {
+        self.context_constraint
+    }
+
     /// Reports whether a point is declared with any position coverage.
     #[must_use]
     pub fn supports_observation(&self, point: ObservablePoint) -> bool {
@@ -390,16 +441,30 @@ impl CapabilityPredicate {
         self == &Self::reference_v0()
     }
 
-    /// Reports whether non-observation constraints exactly match v0 dense
-    /// scalar CPU/f32 execution. Observation and state coverage may vary.
+    /// Reports whether non-observation constraints form a truthful subset of
+    /// v0 dense CPU/f32 execution. Observation and state coverage may vary. A
+    /// run must declare exactly one truthful operational KV dtype.
     #[must_use]
     pub fn supports_v0_dense_cpu_f32_domain(&self) -> bool {
         self.profile_versions == [0]
             && self.architectures == [Architecture::DenseLlamaGqaV0]
             && self.devices == [Device::Cpu]
             && self.weight_dtypes == [NumericType::F32]
-            && self.kv_dtypes == [NumericType::F64]
-            && self.context_constraint == ContextConstraint::ValidatedModelContext
+            && matches!(
+                self.kv_dtypes.as_slice(),
+                [NumericType::F32 | NumericType::F64]
+            )
+            && matches!(
+                self.context_constraint,
+                ContextConstraint::ValidatedModelContext | ContextConstraint::StockCandleV0
+            )
+    }
+
+    /// Reports whether a validated case satisfies relationship-dependent
+    /// model, scenario, resource, and engine-safety constraints.
+    #[must_use]
+    pub fn supports_case(&self, case: &CaseSpec) -> bool {
+        self.context_constraint.supports_case(case)
     }
 
     /// Reports whether a profile version satisfies this predicate.
@@ -652,16 +717,32 @@ pub enum ServerMessage {
 }
 
 impl ServerMessage {
-    /// Constructs the reference adapter handshake.
+    /// Constructs a successful handshake with caller-owned implementation identities.
     #[must_use]
-    pub fn reference_handshake(request_id: RequestId, evaluator_id: ImplementationId) -> Self {
+    pub fn handshake(
+        request_id: RequestId,
+        adapter_id: ImplementationId,
+        evaluator_id: ImplementationId,
+        capabilities: CapabilityPredicate,
+    ) -> Self {
         Self::Handshake {
             protocol_version: ADAPTER_PROTOCOL_VERSION,
             request_id,
-            adapter_id: ImplementationId("inferspec.reference-subprocess.v1".to_owned()),
+            adapter_id,
             evaluator_id,
-            capabilities: CapabilityPredicate::reference_v0(),
+            capabilities,
         }
+    }
+
+    /// Constructs the reference adapter handshake.
+    #[must_use]
+    pub fn reference_handshake(request_id: RequestId, evaluator_id: ImplementationId) -> Self {
+        Self::handshake(
+            request_id,
+            ImplementationId("inferspec.reference-subprocess.v1".to_owned()),
+            evaluator_id,
+            CapabilityPredicate::reference_v0(),
+        )
     }
 
     /// Constructs an observation event.

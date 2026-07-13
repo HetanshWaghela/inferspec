@@ -8,7 +8,7 @@ use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs;
 use std::io::Cursor;
-use std::num::NonZeroU64;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -106,6 +106,7 @@ pub struct ProgramError;
 pub struct AdapterProgram {
     executable: PathBuf,
     arguments: Vec<OsString>,
+    cpu_thread_count: Option<NonZeroUsize>,
 }
 
 impl fmt::Debug for AdapterProgram {
@@ -114,6 +115,10 @@ impl fmt::Debug for AdapterProgram {
             .debug_struct("AdapterProgram")
             .field("executable", &"<redacted>")
             .field("argument_count", &self.arguments.len())
+            .field(
+                "cpu_thread_count_is_fixed",
+                &self.cpu_thread_count.is_some(),
+            )
             .finish()
     }
 }
@@ -139,7 +144,18 @@ impl AdapterProgram {
                 .into_iter()
                 .map(|argument| argument.as_ref().to_os_string())
                 .collect(),
+            cpu_thread_count: None,
         })
+    }
+
+    /// Fixes both supported CPU thread-pool controls for the child process.
+    ///
+    /// The runner still clears the parent environment. This narrow control
+    /// supplies only `RAYON_NUM_THREADS` and `CANDLE_NUM_THREADS`.
+    #[must_use]
+    pub const fn with_cpu_thread_count(mut self, count: NonZeroUsize) -> Self {
+        self.cpu_thread_count = Some(count);
+        self
     }
 }
 
@@ -381,6 +397,7 @@ impl Runner {
             .stdin(Stdin::from_bytes(input))
             .timeout(self.limits.wall_time)
             .output_buffer(policy);
+        let command = apply_cpu_thread_count(command, program.cpu_thread_count);
         #[cfg(windows)]
         let command = command.inherit_env(["SYSTEMROOT"]);
 
@@ -451,6 +468,17 @@ impl Runner {
             events,
             blobs,
         })
+    }
+}
+
+fn apply_cpu_thread_count(command: Command, count: Option<NonZeroUsize>) -> Command {
+    if let Some(count) = count {
+        let value = count.get().to_string();
+        command
+            .env("RAYON_NUM_THREADS", &value)
+            .env("CANDLE_NUM_THREADS", value)
+    } else {
+        command
     }
 }
 

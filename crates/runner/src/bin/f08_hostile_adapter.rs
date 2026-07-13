@@ -130,6 +130,39 @@ fn main() -> ExitCode {
             output.flush().unwrap();
             ExitCode::SUCCESS
         }
+        "controlled-thread-environment" => {
+            handshake(&mut output);
+            let credential_leaked = [
+                "PATH",
+                "HOME",
+                "USERPROFILE",
+                "AWS_ACCESS_KEY_ID",
+                "GITHUB_TOKEN",
+                "HF_TOKEN",
+                "OPENAI_API_KEY",
+            ]
+            .iter()
+            .any(|name| env::var_os(name).is_some());
+            let controlled = env::var_os("RAYON_NUM_THREADS").as_deref()
+                == Some(std::ffi::OsStr::new("1"))
+                && env::var_os("CANDLE_NUM_THREADS").as_deref() == Some(std::ffi::OsStr::new("1"));
+            let (code, message) = if controlled && !credential_leaked {
+                (
+                    AdapterErrorCode::InvalidRequest,
+                    "controlled environment present",
+                )
+            } else {
+                (AdapterErrorCode::Internal, "controlled environment invalid")
+            };
+            write_message(
+                &mut output,
+                &ServerMessage::error(RequestId::new("execute").unwrap(), 0, code, message),
+                FRAME_LIMIT,
+            )
+            .unwrap();
+            output.flush().unwrap();
+            ExitCode::SUCCESS
+        }
         "adapter-error" => {
             handshake(&mut output);
             write_message(

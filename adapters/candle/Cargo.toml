@@ -1,0 +1,57 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "inferspec-candle-adapter"
+description = "Stock Candle CPU adapter for the InferSpec proof spike"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unreachable_pub = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+allow_attributes = "warn"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+multiple_crate_versions = "allow"
+
+[dependencies]
+candle-core = { version = "=0.11.0", default-features = false }
+candle-nn = { version = "=0.11.0", default-features = false }
+candle-transformers = { version = "=0.11.0", default-features = false }
+inferspec-fixture = { path = "../../crates/fixture", version = "=0.1.0" }
+inferspec-protocol = { path = "../../crates/protocol", version = "=0.1.0" }
+inferspec-schema = { path = "../../crates/schema", version = "=0.1.0" }
+safetensors = { version = "=0.8.0", default-features = false, features = ["std"] }
+serde = "=1.0.228"
+serde_json = "=1.0.150"
+tempfile = "=3.27.0"
+thiserror = "=2.0.18"
+
+[dev-dependencies]
+inferspec-normalize = { path = "../../crates/normalize", version = "=0.1.0" }
+inferspec-oracles = { path = "../../crates/oracles", version = "=0.1.0" }
+inferspec-runner = { path = "../../crates/runner", version = "=0.1.0" }
+serde = { version = "=1.0.228", features = ["derive"] }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+overflow-checks = true
+panic = "abort"
+strip = "symbols"
+
+[profile.dev]
+overflow-checks = true
+
+[profile.test]
+overflow-checks = true

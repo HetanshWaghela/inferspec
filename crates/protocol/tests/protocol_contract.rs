@@ -1,6 +1,7 @@
 //! Acceptance coverage for the frozen adapter wire contract.
 
 use std::io::Cursor;
+use std::num::NonZeroU32;
 
 use inferspec_protocol::{
     ADAPTER_PROTOCOL_VERSION, AdapterErrorCode, Architecture, BlobRef, CapabilityPredicate,
@@ -9,7 +10,7 @@ use inferspec_protocol::{
     ServerEvent, ServerMessage, SessionError, SessionState, StorageKind, read_message,
     write_message,
 };
-use inferspec_schema::BlobDigest;
+use inferspec_schema::{BlobDigest, CaseSpec, DenseLlamaGqaV0Input, ModelSpec, ScenarioSpec};
 
 const LIMIT: u32 = 4096;
 
@@ -191,6 +192,94 @@ fn capability_claims_are_constraints_and_match_only_the_frozen_profile() {
     .unwrap();
     assert!(partial.supports_v0_dense_cpu_f32_domain());
     assert!(partial.state_observations().is_empty());
+
+    let candle = CapabilityPredicate::new(
+        vec![0],
+        vec![Architecture::DenseLlamaGqaV0],
+        vec![Device::Cpu],
+        vec![NumericType::F32],
+        vec![NumericType::F32],
+        ContextConstraint::StockCandleV0,
+        vec![ObservationCapability::new(
+            ObservablePoint::FinalLogits,
+            PositionCoverage::FinalEvaluatedPosition,
+        )],
+        Vec::new(),
+    )
+    .unwrap();
+    assert!(candle.supports_v0_dense_cpu_f32_domain());
+    assert_eq!(candle.kv_dtypes(), &[NumericType::F32]);
+    let encoded_candle = inferspec_schema::canonical_json::to_vec(&candle).unwrap();
+    assert!(
+        std::str::from_utf8(&encoded_candle)
+            .unwrap()
+            .contains(r#""context_constraint":"stock_candle_v0""#)
+    );
+
+    let stock_case = |prompt_length: usize| {
+        let model = ModelSpec::dense_llama_gqa_v0(DenseLlamaGqaV0Input {
+            vocab_size: 2,
+            context_length: 32_768,
+            layer_count: 1,
+            hidden_size: 2,
+            query_head_count: 1,
+            kv_head_count: 1,
+            intermediate_size: 2,
+            rms_norm_epsilon: 0.5,
+            rope_theta: 10_000.0,
+            tied_embeddings: false,
+        })
+        .unwrap();
+        CaseSpec::new(
+            model,
+            ScenarioSpec::prefill(vec![0; prompt_length]).unwrap(),
+        )
+        .unwrap()
+    };
+    assert!(candle.supports_case(&stock_case(2_048)));
+    assert!(!candle.supports_case(&stock_case(2_049)));
+
+    let risky_cache_model = ModelSpec::dense_llama_gqa_v0(DenseLlamaGqaV0Input {
+        vocab_size: 2,
+        context_length: 2,
+        layer_count: 1,
+        hidden_size: 8,
+        query_head_count: 4,
+        kv_head_count: 4,
+        intermediate_size: 8,
+        rms_norm_epsilon: 0.5,
+        rope_theta: 10_000.0,
+        tied_embeddings: false,
+    })
+    .unwrap();
+    let safe_cache = CaseSpec::new(
+        risky_cache_model.clone(),
+        ScenarioSpec::decode(vec![0], NonZeroU32::new(1).unwrap()).unwrap(),
+    )
+    .unwrap();
+    let unsafe_cache = CaseSpec::new(
+        risky_cache_model,
+        ScenarioSpec::decode(vec![0], NonZeroU32::new(2).unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert!(candle.supports_case(&safe_cache));
+    assert!(!candle.supports_case(&unsafe_cache));
+
+    let ambiguous_kv = CapabilityPredicate::new(
+        vec![0],
+        vec![Architecture::DenseLlamaGqaV0],
+        vec![Device::Cpu],
+        vec![NumericType::F32],
+        vec![NumericType::F32, NumericType::F64],
+        ContextConstraint::ValidatedModelContext,
+        vec![ObservationCapability::new(
+            ObservablePoint::FinalLogits,
+            PositionCoverage::FinalEvaluatedPosition,
+        )],
+        Vec::new(),
+    )
+    .unwrap();
+    assert!(!ambiguous_kv.supports_v0_dense_cpu_f32_domain());
     let encoded = inferspec_schema::canonical_json::to_vec(&partial).unwrap();
     assert_eq!(
         inferspec_schema::canonical_json::from_slice::<CapabilityPredicate>(&encoded).unwrap(),
@@ -235,6 +324,43 @@ fn capability_claims_are_constraints_and_match_only_the_frozen_profile() {
             Vec::new(),
         )
         .is_err()
+    );
+}
+
+#[test]
+fn generic_handshake_preserves_caller_owned_identity_and_capabilities() {
+    let request_id = RequestId::new("candle-handshake").unwrap();
+    let adapter_id = ImplementationId::new("inferspec.candle-stock.v1").unwrap();
+    let evaluator_id = ImplementationId::new("candle.llama-0_11_0-cpu-f32.v1").unwrap();
+    let capabilities = CapabilityPredicate::new(
+        vec![0],
+        vec![Architecture::DenseLlamaGqaV0],
+        vec![Device::Cpu],
+        vec![NumericType::F32],
+        vec![NumericType::F32],
+        ContextConstraint::ValidatedModelContext,
+        vec![ObservationCapability::new(
+            ObservablePoint::FinalLogits,
+            PositionCoverage::FinalEvaluatedPosition,
+        )],
+        Vec::new(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        ServerMessage::handshake(
+            request_id.clone(),
+            adapter_id.clone(),
+            evaluator_id.clone(),
+            capabilities.clone(),
+        ),
+        ServerMessage::Handshake {
+            protocol_version: ADAPTER_PROTOCOL_VERSION,
+            request_id,
+            adapter_id,
+            evaluator_id,
+            capabilities,
+        }
     );
 }
 

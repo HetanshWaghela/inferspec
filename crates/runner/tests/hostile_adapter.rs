@@ -5,7 +5,7 @@
 use std::env;
 use std::ffi::OsString;
 use std::fs;
-use std::num::NonZeroU64;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -183,6 +183,24 @@ fn credentials_are_not_inherited_and_adapter_errors_remain_typed() {
             code: inferspec_protocol::AdapterErrorCode::InvalidFixture,
         }
     );
+}
+
+#[test]
+fn fixed_cpu_thread_count_reaches_child_without_inheriting_credentials() {
+    let fixture = test_fixture();
+    let program = hostile("controlled-thread-environment")
+        .with_cpu_thread_count(NonZeroUsize::new(1).unwrap());
+    assert_eq!(
+        Runner::new(limits())
+            .execute(&program, &fixture.bundle)
+            .unwrap_err(),
+        RunFailure::Adapter {
+            code: inferspec_protocol::AdapterErrorCode::InvalidRequest,
+        }
+    );
+    let debug = format!("{program:?}");
+    assert!(!debug.contains("RAYON_NUM_THREADS"));
+    assert!(!debug.contains("CANDLE_NUM_THREADS"));
 }
 
 #[test]

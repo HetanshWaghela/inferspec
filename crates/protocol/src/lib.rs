@@ -14,6 +14,7 @@ pub use message::{
     ADAPTER_PROTOCOL_VERSION, AdapterErrorCode, Architecture, CapabilityError, CapabilityPredicate,
     ClientMessage, ContextConstraint, Device, ImplementationId, ImplementationIdError, NumericType,
     ObservablePoint, ObservationCapability, PositionCoverage, RequestId, RequestIdError,
-    ServerMessage, StateObservation,
+    STOCK_CANDLE_MAX_CONTEXT_LENGTH, STOCK_CANDLE_MAX_PREFILL_ATTENTION_ELEMENTS, ServerMessage,
+    StateObservation,
 };
 pub use session::{ServerEvent, SessionError, SessionState};

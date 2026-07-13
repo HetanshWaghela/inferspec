@@ -41,11 +41,36 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --all-features --no-deps --locked
+      - name: Prove normative libm feature isolation
+        run: cargo run --locked -p xtask -- check-reference-libm-features
+
+  candle-quality:
+    name: Candle spike quality gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain
+      - name: Check formatting
+        run: cargo fmt --manifest-path adapters/candle/Cargo.toml --all --check
+      - name: Lint all Candle targets and features
+        run: cargo clippy --manifest-path adapters/candle/Cargo.toml --all-targets --all-features --locked -- -D warnings
+      - name: Run Candle acceptance tests
+        run: cargo test --manifest-path adapters/candle/Cargo.toml --all-features --locked
+      - name: Build Candle documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --manifest-path adapters/candle/Cargo.toml --all-features --no-deps --locked
+      - name: Prove CPU-only Candle feature graph
+        run: cargo run --locked -p xtask -- check-candle-features
 
   portability:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -62,6 +87,12 @@ jobs:
         run: rustup show active-toolchain
       - name: Run workspace tests
         run: cargo test --workspace --all-features --locked
+      - name: Run Candle acceptance tests
+        run: cargo test --manifest-path adapters/candle/Cargo.toml --all-features --locked
+      - name: Prove host-specific dependency feature isolation
+        run: |
+          cargo run --locked -p xtask -- check-reference-libm-features
+          cargo run --locked -p xtask -- check-candle-features
 
   dependency-policy:
     name: Dependency policy
@@ -75,3 +106,5 @@ jobs:
         run: cargo install cargo-deny --version 0.20.2 --locked
       - name: Check advisories, licenses, bans, and sources
         run: cargo deny --locked check
+      - name: Check Candle advisories, licenses, bans, and sources
+        run: cargo deny --manifest-path adapters/candle/Cargo.toml --locked check

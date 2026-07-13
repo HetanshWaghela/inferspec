@@ -14,11 +14,12 @@ members = [
     "crates/schema",
     "xtask",
 ]
+exclude = ["adapters/candle"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.93"
+rust-version = "1.94"
 publish = false
 
 [workspace.lints.rust]

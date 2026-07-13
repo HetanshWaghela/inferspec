@@ -287,6 +287,38 @@ fn v0_normalization_requires_a_typed_final_logits_claim() {
 }
 
 #[test]
+fn v0_normalization_accepts_one_truthful_operational_kv_dtype() {
+    use inferspec_protocol::{
+        Architecture, ContextConstraint, Device, NumericType, ObservablePoint,
+        ObservationCapability, PositionCoverage,
+    };
+
+    let predicate = |kv_dtypes| {
+        CapabilityPredicate::new(
+            vec![0],
+            vec![Architecture::DenseLlamaGqaV0],
+            vec![Device::Cpu],
+            vec![NumericType::F32],
+            kv_dtypes,
+            ContextConstraint::ValidatedModelContext,
+            vec![ObservationCapability::new(
+                ObservablePoint::FinalLogits,
+                PositionCoverage::FinalEvaluatedPosition,
+            )],
+            Vec::new(),
+        )
+        .unwrap()
+    };
+
+    assert!(observation_coverage(&predicate(vec![NumericType::F32])).is_ok());
+    assert!(observation_coverage(&predicate(vec![NumericType::F64])).is_ok());
+    assert_eq!(
+        observation_coverage(&predicate(vec![NumericType::F32, NumericType::F64])),
+        Err(NormalizeError::Metadata)
+    );
+}
+
+#[test]
 fn semantic_state_presence_must_match_the_typed_capability() {
     use inferspec_protocol::{
         Architecture, ContextConstraint, Device, NumericType, ObservablePoint,

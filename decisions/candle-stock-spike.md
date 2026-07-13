@@ -24,12 +24,24 @@ Single output: A CPU-only `inferspec-candle-adapter` subprocess using the unmodi
 `candle_transformers::models::llama::Llama` path. It loads canonical safetensors directly,
 supports prefill and cached token-at-a-time decode for the approved subset, and emits only final
 evaluated logits losslessly widened from f32 to canonical f64 plus the visible token IDs.
+The `stock_candle_v0` capability predicate and adapter enforce the plan's initial
+`context_length <= 32768` bound before Candle allocates its RoPE cache. They also enforce the
+architect-approved prefill guard
+`query_head_count * prompt_length^2 <= 4_194_304` with checked integer arithmetic before stock
+Candle loads. At a conservative sixteen bytes per attention element across score, mask, and
+softmax intermediates, this bounds the estimated quadratic prefill working set to 64 MiB. The
+guard is an engine resource capability, not a numerical tolerance or v0 mathematical change.
 
-Acceptance command:
+The adapter is an explicitly excluded nested Cargo workspace with its own generated lockfile. This
+is a scientific isolation boundary: Candle's optimized CPU dependencies enable `libm/arch`, while
+R11 requires the normative reference workspace to enable only `libm/force-soft-floats`. Cargo
+feature unification must never combine those graphs.
+
+Acceptance commands:
 
 ```sh
-cargo test -p inferspec-protocol -p inferspec-runner -p inferspec-normalize \
-  -p inferspec-oracles -p inferspec-candle-adapter --all-features --locked
+cargo test --workspace --all-features --locked
+cargo test --manifest-path adapters/candle/Cargo.toml --all-features --locked
 ```
 
 Expected evidence:
@@ -41,12 +53,16 @@ Expected evidence:
   `RunId`, producing stable same-engine repeatability;
 - hidden observations and semantic state remain explicitly unavailable;
 - non-f32-representable epsilon or theta returns `UnsupportedCapability` without rounding;
+- a case above the context, quadratic-prefill, or known stock-cache guard returns
+  `UnsupportedCapability` before Candle allocation;
 - malformed, wrong-dtype, wrong-inventory, or wrong-shape safetensors fails before stock
   `Llama::load` can panic;
 - runner-owned `RAYON_NUM_THREADS=1` and `CANDLE_NUM_THREADS=1` reach the child while parent
   credentials remain absent;
 - the resolved feature graph contains no CUDA, Metal, MKL, Accelerate, CUDNN, flash attention, or
   other optional accelerator feature;
+- the normative reference workspace's resolved graph contains `libm/force-soft-floats` and does
+  not contain `libm/arch`;
 - Linux, macOS, and Windows complete focused repeatability and the repository quality gates.
 
 Do not:
@@ -60,8 +76,8 @@ Do not:
   evaluate the final pending token;
 - inherit the parent environment, weaken fixture validation, publish a finding, or change v0.
 
-Rollback path: Revert the task commits, including the tool-generated lockfile delta and workspace
-member. If stock Candle cannot load the canonical fixture, is not exactly repeatable under the
+Rollback path: Revert the task commits, including the tool-generated nested lockfile and workspace
+exclusion. If stock Candle cannot load the canonical fixture, is not exactly repeatable under the
 fixed execution context, or cannot remain within these boundaries, retain the evidence and return
 `PAUSE` or `PIVOT` to the architect. Do not repair the result with a tolerance or engine switch.
 
@@ -85,6 +101,11 @@ visible tokens, and feeds back only the first `N-1`. Therefore committed positio
 The adapter emits one `logits` observation at `committed_positions - 1`. Each finite f32 value is
 converted with `f64::from`, preserving its value exactly without claiming f64 engine computation.
 
+The machine-checkable `ContextConstraint::StockCandleV0` is the single source of truth for the
+32,768-position context ceiling, 4,194,304-element quadratic-prefill ceiling, and the known stock
+cache restriction. The handshake advertises that predicate, and execution asks the same predicate
+whether the validated `CaseSpec` is supported before loading model artifacts.
+
 ## Capability clarification
 
 The scalar reference originally made the protocol helper require `kv_dtypes=[F64]`. That is not a
@@ -102,11 +123,16 @@ digests; existing identity domains are not reinterpreted.
 The runner supplies only two additional fixed variables after clearing the parent environment:
 `RAYON_NUM_THREADS=1` and `CANDLE_NUM_THREADS=1`. The adapter verifies both before evaluation.
 
-Candle 0.11.0 fails to compile on the pinned Rust 1.93.0 Apple Silicon target because its optional
-FP16 NEON path uses the unstable `stdarch_neon_f16` API. The target-specific build flag
-`-C target-feature=-fp16` selects Candle's existing fallback and leaves this spike's f32 path
-unchanged. The flag applies only to `aarch64-apple-darwin` and is part of the recorded build and
-dispatch identity. Raising the workspace toolchain or patching Candle is not authorized.
+Candle 0.11.0 cannot compile a complete test binary on Rust 1.93.0 Apple Silicon. Its optional FP16
+NEON path uses the then-unstable `stdarch_neon_f16` API. Globally disabling `fp16` avoids that path
+during `cargo check`, but `gemm-f16` then fails code generation because its inline assembly requires
+`fullfp16`; therefore the earlier target-flag candidate was a false-positive workaround.
+
+Rust 1.94.0 is the first stable release with the required AArch64 NEON fp16 intrinsics. The
+workspace minimum and pinned toolchain move together to exactly 1.94.0, with no target flags or
+dependency patches. The spike remains CPU/f32-only, and neither Candle's fp16 nor gemm's fp16 path
+is invoked at runtime. Compiler version, target, and empty Rust flags remain part of build and
+dispatch identity.
 
 The evidence record must include Candle versions and source commit, `Cargo.lock` and feature-graph
 digests, adapter source and binary digests, compiler and target, release profile and Rust flags,
@@ -127,6 +153,7 @@ the complete tensor inventory, dtype, shapes, and source bytes before constructi
 - [Candle RMSNorm](https://github.com/huggingface/candle/blob/31f35b147389700ed2a178ee66a91c3cc25cc80d/candle-nn/src/layer_norm.rs)
 - [Candle safe buffered VarBuilder](https://github.com/huggingface/candle/blob/31f35b147389700ed2a178ee66a91c3cc25cc80d/candle-nn/src/var_builder.rs)
 - [Rust `stdarch_neon_f16` tracking issue](https://github.com/rust-lang/rust/issues/136306)
+- [Rust 1.94.0 release notes](https://doc.rust-lang.org/1.94.0/releases.html#version-1940-2026-03-05)
 
 Revisit trigger: Stock Candle cannot satisfy this contract, same-engine repeatability fails, the
 cache restriction blocks the approved tiny fixture, or dependency/security evidence violates the
