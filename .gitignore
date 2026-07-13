@@ -3,11 +3,12 @@
 /.vscode/
 .DS_Store
 *.profraw
+*.py[cod]
 *.swp
 *.tmp
+__pycache__/
 
 # InferSpec run artifacts may contain large models or sensitive engine data.
 /artifacts/
 /runs/
 /corpus/private/
-
