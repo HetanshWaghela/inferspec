@@ -75,7 +75,7 @@ fn decoder_preserves_signed_zero_and_subnormal_bits_and_rejects_nonfinite() {
         sequence_id: 0,
         position: PositionRange::singleton(0).unwrap(),
         canonical_shape: vec![1],
-        values: vec![value],
+        values: vec![value].into(),
     };
     assert_ne!(observation(-0.0), observation(0.0));
     for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
@@ -101,7 +101,7 @@ fn inventory_rejects_duplicate_missing_and_extra_coordinates() {
         sequence_id: 0,
         position: PositionRange::singleton(0).unwrap(),
         canonical_shape: vec![4],
-        values: vec![0.0; 4],
+        values: vec![0.0; 4].into(),
     };
     assert!(validate_inventory(&model, 1, &advertised, std::slice::from_ref(&observation)).is_ok());
     assert_eq!(
@@ -111,6 +111,42 @@ fn inventory_rejects_duplicate_missing_and_extra_coordinates() {
     assert_eq!(
         validate_inventory(&model, 1, &advertised, &[]),
         Err(NormalizeError::Inventory)
+    );
+}
+
+#[test]
+fn inventory_preflight_rejects_duplicates_without_decoding_blobs() {
+    use inferspec_protocol::{DType, Layout, PortablePath, RequestId, StorageKind};
+
+    let bytes = [0_u8; 24];
+    let reference = BlobRef::new(
+        BlobDigest::digest(&bytes),
+        24,
+        DType::F64,
+        vec![3],
+        Layout::RowMajor,
+        StorageKind::File,
+        PortablePath::new("blobs/not-present.f64le").unwrap(),
+    )
+    .unwrap();
+    let request_id = RequestId::new("execute").unwrap();
+    let events = [
+        ServerMessage::observation(request_id.clone(), 0, "logits", 0, reference.clone()),
+        ServerMessage::observation(request_id, 1, "logits", 0, reference),
+    ];
+    let coverage = BTreeMap::from([(
+        ObservationFamily::FinalLogits,
+        ObservationCoverage::FinalEvaluatedPosition,
+    )]);
+    assert_eq!(
+        preflight_events(
+            &events,
+            &test_model(),
+            &ScenarioSpec::prefill(vec![0]).unwrap(),
+            &coverage,
+        )
+        .err(),
+        Some(NormalizeError::Inventory)
     );
 }
 
@@ -170,7 +206,7 @@ fn canonical_order_ignores_arrival_order_and_unadvertised_hooks_are_unavailable(
         sequence_id: 0,
         position: PositionRange::singleton(position).unwrap(),
         canonical_shape: vec![4],
-        values: vec![0.0; 4],
+        values: vec![0.0; 4].into(),
     };
     let mut observations = [
         make(ObservationFamily::FinalLogits, 1),
@@ -424,7 +460,7 @@ fn execution_context_identity_separates_controls_from_outputs() {
         sequence_id: 0,
         position: PositionRange::singleton(0).unwrap(),
         canonical_shape: vec![1],
-        values: vec![value],
+        values: vec![value].into(),
     };
     let first_run = build_run_id(base, 1, &[0], None, &[observation(0.0)]).unwrap();
     let second_run = build_run_id(base, 1, &[0], None, &[observation(1.0)]).unwrap();

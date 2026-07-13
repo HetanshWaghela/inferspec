@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
+use std::sync::Arc;
 
 use inferspec_fixture::{CONFIG_JSON, FixtureBundle, SCENARIO_CANONICAL_JSON};
 use inferspec_protocol::{
@@ -254,7 +255,7 @@ pub struct CanonicalObservation {
     sequence_id: u32,
     position: PositionRange,
     canonical_shape: Vec<u32>,
-    values: Vec<f64>,
+    values: Arc<[f64]>,
 }
 
 impl PartialEq for CanonicalObservation {
@@ -267,7 +268,7 @@ impl PartialEq for CanonicalObservation {
             && self
                 .values
                 .iter()
-                .zip(&other.values)
+                .zip(other.values.iter())
                 .all(|(left, right)| left.to_bits() == right.to_bits())
     }
 }
@@ -304,6 +305,21 @@ impl CanonicalObservation {
     pub fn values(&self) -> &[f64] {
         &self.values
     }
+}
+
+struct PlannedObservation<'a> {
+    point: LogicalPoint,
+    position: u32,
+    shape: Vec<u32>,
+    values: &'a BlobRef,
+}
+
+struct Preflight<'a> {
+    observations: Vec<PlannedObservation<'a>>,
+    token_ref: &'a BlobRef,
+    committed_positions: u32,
+    state_digest: Option<BlobDigest>,
+    referenced_paths: BTreeSet<String>,
 }
 
 /// A family-specific view over canonical observations.
@@ -593,93 +609,57 @@ impl<'a> Normalizer<'a> {
     /// Rejects malformed coordinates, incomplete advertised coverage, extra
     /// observations, wrong extents, non-finite values, invalid tokens, and any
     /// inconsistency between blob references and captured bytes.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the normalization transaction keeps validation order visible and fail-closed"
-    )]
     pub fn normalize(&self, run: &RunSuccess) -> Result<NormalizedRun, NormalizeError> {
         if run.fixture_id() != Some(self.context.fixture_id) {
             return Err(NormalizeError::Fixture);
         }
         let (adapter_id, evaluator_id, capabilities) = parse_handshake(run.handshake())?;
         let coverage = observation_coverage(capabilities)?;
-
-        let mut observations = Vec::new();
-        let mut terminal = None;
-        let mut referenced_paths = BTreeSet::new();
-        for event in run.events() {
-            match event {
-                ServerMessage::Observation {
-                    logical_point,
-                    position,
-                    values,
-                    ..
-                } => {
-                    let point =
-                        parse_logical_point(logical_point, self.case.model().layer_count())?;
-                    if !coverage.contains_key(&point.family) {
-                        return Err(NormalizeError::Inventory);
-                    }
-                    if *position >= expected_committed(self.case.scenario())? {
-                        return Err(NormalizeError::Extent);
-                    }
-                    let shape = expected_shape(self.case.model(), point.family, *position)?;
-                    if values.shape() != shape {
-                        return Err(NormalizeError::Extent);
-                    }
-                    referenced_paths.insert(values.path().as_str().to_owned());
-                    let bytes = verify_blob(run, values, DType::F64)?;
-                    let decoded = decode_f64(bytes)?;
-                    observations.push(CanonicalObservation {
-                        point,
-                        sequence_id: 0,
-                        position: PositionRange::singleton(*position)?,
-                        canonical_shape: shape,
-                        values: decoded,
-                    });
-                }
-                ServerMessage::Complete {
-                    token_ids,
-                    committed_positions,
-                    state_digest,
-                    ..
-                } => {
-                    if terminal.is_some() {
-                        return Err(NormalizeError::Metadata);
-                    }
-                    referenced_paths.insert(token_ids.path().as_str().to_owned());
-                    terminal = Some((token_ids, *committed_positions, *state_digest));
-                }
-                ServerMessage::Handshake { .. } | ServerMessage::Error { .. } => {
-                    return Err(NormalizeError::Metadata);
-                }
-            }
-        }
-        let (token_ref, committed_positions, state_digest) =
-            terminal.ok_or(NormalizeError::Metadata)?;
-        let expected_committed = expected_committed(self.case.scenario())?;
-        if committed_positions != expected_committed {
-            return Err(NormalizeError::Extent);
-        }
-        let token_bytes = verify_blob(run, token_ref, DType::U32)?;
-        let token_ids = decode_tokens(token_bytes, token_ref.shape())?;
+        let preflight = preflight_events(
+            run.events(),
+            self.case.model(),
+            self.case.scenario(),
+            &coverage,
+        )?;
+        let token_bytes = verify_blob(run, preflight.token_ref, DType::U32)?;
+        let token_ids = decode_tokens(token_bytes, preflight.token_ref.shape())?;
         validate_tokens(
             self.case.model(),
             self.case.scenario(),
-            committed_positions,
+            preflight.committed_positions,
             &token_ids,
         )?;
         let state_capability = state_digest_capability(capabilities);
-        validate_state_availability(capabilities, state_digest)?;
+        validate_state_availability(capabilities, preflight.state_digest)?;
 
-        if run.blobs().keys().cloned().collect::<BTreeSet<_>>() != referenced_paths {
+        if run.blobs().keys().cloned().collect::<BTreeSet<_>>() != preflight.referenced_paths {
             return Err(NormalizeError::Blob);
         }
 
+        let mut decoded_by_path = BTreeMap::<&str, Arc<[f64]>>::new();
+        let mut observations = Vec::with_capacity(preflight.observations.len());
+        for planned in preflight.observations {
+            let path = planned.values.path().as_str();
+            let decoded = if let Some(existing) = decoded_by_path.get(path) {
+                Arc::clone(existing)
+            } else {
+                let bytes = verify_blob(run, planned.values, DType::F64)?;
+                let decoded: Arc<[f64]> = decode_f64(bytes)?.into();
+                decoded_by_path.insert(path, Arc::clone(&decoded));
+                decoded
+            };
+            observations.push(CanonicalObservation {
+                point: planned.point,
+                sequence_id: 0,
+                position: PositionRange::singleton(planned.position)?,
+                canonical_shape: planned.shape,
+                values: decoded,
+            });
+        }
         observations.sort_by_key(canonical_sort_key);
         validate_inventory(
             self.case.model(),
-            committed_positions,
+            preflight.committed_positions,
             &coverage,
             &observations,
         )?;
@@ -696,9 +676,9 @@ impl<'a> Normalizer<'a> {
         )?;
         let run_id = build_run_id(
             execution_context_id,
-            committed_positions,
+            preflight.committed_positions,
             &token_ids,
-            state_digest,
+            preflight.state_digest,
             &observations,
         )?;
         Ok(NormalizedRun {
@@ -707,13 +687,97 @@ impl<'a> Normalizer<'a> {
             adapter_id: adapter_id.to_owned(),
             evaluator_id: evaluator_id.to_owned(),
             containment,
-            committed_positions,
+            committed_positions: preflight.committed_positions,
             token_ids,
-            state_digest,
+            state_digest: preflight.state_digest,
             observations,
             coverage,
         })
     }
+}
+
+fn preflight_events<'a>(
+    events: &'a [ServerMessage],
+    model: &ModelSpec,
+    scenario: &ScenarioSpec,
+    coverage: &BTreeMap<ObservationFamily, ObservationCoverage>,
+) -> Result<Preflight<'a>, NormalizeError> {
+    let committed = expected_committed(scenario)?;
+    let expected_count = expected_inventory_count(model, committed, coverage)?;
+    let expected_capacity = usize::try_from(expected_count).map_err(|_| NormalizeError::Extent)?;
+    let mut observations = Vec::with_capacity(expected_capacity.min(events.len()));
+    let mut coordinates = BTreeSet::new();
+    let mut terminal = None;
+    let mut referenced_paths = BTreeSet::new();
+
+    for event in events {
+        match event {
+            ServerMessage::Observation {
+                logical_point,
+                position,
+                values,
+                ..
+            } => {
+                if observations.len() >= expected_capacity {
+                    return Err(NormalizeError::Inventory);
+                }
+                let point = parse_logical_point(logical_point, model.layer_count())?;
+                let Some(&position_coverage) = coverage.get(&point.family) else {
+                    return Err(NormalizeError::Inventory);
+                };
+                let valid_position = match position_coverage {
+                    ObservationCoverage::AllEvaluatedPositions => *position < committed,
+                    ObservationCoverage::FinalEvaluatedPosition => committed
+                        .checked_sub(1)
+                        .is_some_and(|final_position| *position == final_position),
+                };
+                if !valid_position {
+                    return Err(NormalizeError::Extent);
+                }
+                if !coordinates.insert((*position, point.family, point.layer)) {
+                    return Err(NormalizeError::Inventory);
+                }
+                let shape = expected_shape(model, point.family, *position)?;
+                if values.shape() != shape {
+                    return Err(NormalizeError::Extent);
+                }
+                referenced_paths.insert(values.path().as_str().to_owned());
+                observations.push(PlannedObservation {
+                    point,
+                    position: *position,
+                    shape,
+                    values,
+                });
+            }
+            ServerMessage::Complete {
+                token_ids,
+                committed_positions,
+                state_digest,
+                ..
+            } => {
+                if terminal.is_some() || *committed_positions != committed {
+                    return Err(NormalizeError::Metadata);
+                }
+                referenced_paths.insert(token_ids.path().as_str().to_owned());
+                terminal = Some((token_ids, *committed_positions, *state_digest));
+            }
+            ServerMessage::Handshake { .. } | ServerMessage::Error { .. } => {
+                return Err(NormalizeError::Metadata);
+            }
+        }
+    }
+    if observations.len() != expected_capacity {
+        return Err(NormalizeError::Inventory);
+    }
+    let (token_ref, committed_positions, state_digest) =
+        terminal.ok_or(NormalizeError::Metadata)?;
+    Ok(Preflight {
+        observations,
+        token_ref,
+        committed_positions,
+        state_digest,
+        referenced_paths,
+    })
 }
 
 fn observation_coverage(
@@ -928,30 +992,7 @@ fn validate_inventory(
     coverage: &BTreeMap<ObservationFamily, ObservationCoverage>,
     observations: &[CanonicalObservation],
 ) -> Result<(), NormalizeError> {
-    let expected_count =
-        coverage
-            .iter()
-            .try_fold(0_u64, |total, (&family, &position_coverage)| {
-                let positions = match position_coverage {
-                    ObservationCoverage::AllEvaluatedPositions => u64::from(committed),
-                    ObservationCoverage::FinalEvaluatedPosition => {
-                        committed.checked_sub(1).ok_or(NormalizeError::Extent)?;
-                        1
-                    }
-                };
-                let layers = if family.is_layer() {
-                    u64::from(model.layer_count())
-                } else {
-                    1
-                };
-                total
-                    .checked_add(
-                        positions
-                            .checked_mul(layers)
-                            .ok_or(NormalizeError::Extent)?,
-                    )
-                    .ok_or(NormalizeError::Extent)
-            })?;
+    let expected_count = expected_inventory_count(model, committed, coverage)?;
     if u64::try_from(observations.len()).map_err(|_| NormalizeError::Extent)? != expected_count {
         return Err(NormalizeError::Inventory);
     }
@@ -988,6 +1029,36 @@ fn validate_inventory(
         }
     }
     Ok(())
+}
+
+fn expected_inventory_count(
+    model: &ModelSpec,
+    committed: u32,
+    coverage: &BTreeMap<ObservationFamily, ObservationCoverage>,
+) -> Result<u64, NormalizeError> {
+    coverage
+        .iter()
+        .try_fold(0_u64, |total, (&family, &position_coverage)| {
+            let positions = match position_coverage {
+                ObservationCoverage::AllEvaluatedPositions => u64::from(committed),
+                ObservationCoverage::FinalEvaluatedPosition => {
+                    committed.checked_sub(1).ok_or(NormalizeError::Extent)?;
+                    1
+                }
+            };
+            let layers = if family.is_layer() {
+                u64::from(model.layer_count())
+            } else {
+                1
+            };
+            total
+                .checked_add(
+                    positions
+                        .checked_mul(layers)
+                        .ok_or(NormalizeError::Extent)?,
+                )
+                .ok_or(NormalizeError::Extent)
+        })
 }
 
 mod identity;
