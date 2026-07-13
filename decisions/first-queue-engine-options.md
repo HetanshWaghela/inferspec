@@ -412,3 +412,20 @@ Approve or reject the bundled `CONTINUE` disposition above. Approval commits Can
 stock spike, retains llama.cpp second, and accepts the listed capability, instrumentation, identity,
 and trusted-artifact boundaries. It does not approve tolerances, external findings, arbitrary model
 files, or later phases.
+
+## Architect disposition
+
+- **Decision:** `CONTINUE`
+- **Approved first spike:** Candle 0.11.0 CPU stock final logits
+- **Approved second adapter:** llama.cpp b9986, deferred until the Candle spike is reviewed
+- **Fallback:** Transformers/PyTorch only if Candle visibility or llama.cpp integration friction
+  prevents useful evidence
+- **Accepted boundaries:** exact-f32-representable profile parameters, separately identified
+  instrumentation, trusted generated GGUF only, and the recorded build/backend/thread identity
+- **Not approved:** numerical tolerances, external findings, arbitrary model files, broader Gate A,
+  or Phases B-E
+- **Owner:** InferSpec architect
+- **Date:** 2026-07-13
+
+Approval evidence: the architect responded `Continue` to the bundled disposition after reviewing
+the completed F-01 through F-10 report and recommendation.
