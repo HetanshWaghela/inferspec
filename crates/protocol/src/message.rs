@@ -28,11 +28,9 @@ impl RequestId {
     /// Rejects empty, oversized, or nonportable identifiers.
     pub fn new(value: impl Into<String>) -> Result<Self, RequestIdError> {
         let value = value.into();
-        let valid = (1..=128).contains(&value.len())
-            && value
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
-        valid.then_some(Self(value)).ok_or(RequestIdError)
+        is_portable_identifier(&value)
+            .then_some(Self(value))
+            .ok_or(RequestIdError)
     }
 
     /// Returns the wire representation.
@@ -66,11 +64,9 @@ impl ImplementationId {
     /// Rejects empty, oversized, whitespace, Unicode, path, and shell syntax.
     pub fn new(value: impl Into<String>) -> Result<Self, ImplementationIdError> {
         let value = value.into();
-        let valid = (1..=128).contains(&value.len())
-            && value
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
-        valid.then_some(Self(value)).ok_or(ImplementationIdError)
+        is_portable_identifier(&value)
+            .then_some(Self(value))
+            .ok_or(ImplementationIdError)
     }
 
     /// Returns the canonical wire value.
@@ -458,11 +454,18 @@ impl<'de> Deserialize<'de> for CapabilityPredicate {
 }
 
 fn strict_set<T: Ord>(values: &[T]) -> bool {
-    !values.is_empty() && values.windows(2).all(|pair| pair[0] < pair[1])
+    !values.is_empty() && ordered_unique(values)
 }
 
 fn ordered_unique<T: Ord>(values: &[T]) -> bool {
     values.windows(2).all(|pair| pair[0] < pair[1])
+}
+
+fn is_portable_identifier(value: &str) -> bool {
+    (1..=128).contains(&value.len())
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
 fn valid_observation_claims(values: &[ObservationCapability]) -> bool {
