@@ -456,7 +456,8 @@ definition unchanged. There is no released or external v1 consumer.
   `ggml_graph_nbytes`; a correctly linked, halt-on-first-error UBSan run detects it during stock
   model construction
 - **Upstream check:** official repository HEAD
-  `d3fba0c79db8d25a76031783bf071d02234812e6` retains the same operation as of 2026-07-15
+  `f955e394bf94e01e5e36186d13c985727e5ef5b5` retains the same operation as of 2026-07-15; the two
+  intervening commits are unrelated and no matching correction pull request was found
 - **Required next source action:** wait for and independently review an upstream correction or
   candidate pin before changing the locked source identity
 - **Rejected for this commitment:** suppressing the check, patching while retaining stock identity,

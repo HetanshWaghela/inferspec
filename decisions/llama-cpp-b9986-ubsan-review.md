@@ -39,11 +39,14 @@ but nonzero pointer arithmetic is defined only within an actual object or one pa
 pointer does not designate such an object, so Clang UBSan's `pointer-overflow` report is applicable.
 
 The same implementation remains at live upstream HEAD
-`d3fba0c79db8d25a76031783bf071d02234812e6`, verified directly from the official repository on
-2026-07-15. At that commit, `ggml_graph_nbytes` still initializes `void * p = 0`, and
+`f955e394bf94e01e5e36186d13c985727e5ef5b5`, verified directly from the official repository on
+2026-07-15. The two commits after the prior audit concern DeepSeek V4 graph splitting and f16
+`out_prod` support; neither changes `ggml/src/ggml.c`. At current HEAD, `ggml_graph_nbytes` still
+initializes `void * p = 0`, and
 `incr_ptr_aligned` still evaluates `(char *) ptr + size`. There is therefore no upstream correction
-at HEAD to review or adopt. A search of the upstream issue tracker did not find a published issue
-for this exact report. That absence is not evidence that the operation is defined.
+at HEAD to review or adopt. Searches of the official pull-request index for the helper, function,
+UBSan diagnostic, and null-offset failure found no correction candidate. That absence is not
+evidence that the operation is defined.
 
 ## Reproduction identity
 
