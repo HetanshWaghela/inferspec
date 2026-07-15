@@ -1,13 +1,14 @@
 # llama.cpp b9986 candidate spike evidence
 
-- **Disposition:** local proof checkpoint complete; queue promotion remains architect-owned
+- **Disposition:** local proof checkpoint complete; corrected remote rerun and queue promotion
+  remain pending
 - **Task:** `A3-LLAMA-01` through `A3-LLAMA-10`
 - **Evidence date:** 2026-07-15
 - **Source policy:** `b9986+inferspec.ggml-graph-size-defined-arithmetic.v1`
 - **Base commit:** `91c631b21d6e5d09e9c6659efdf6baeef5a44ddb`
 - **Base tree:** `17e857349a47a0010e494c4fb8cca692a68bd1e1`
 - **Correction SHA-256:**
-  `4ae1693819d6289736fba6512f40742c6c4e48e63d29219ae31fcfcafff94dba`
+  `10e4de456e1559b2e7f57fdeca2611d4a6a068ca10fd1f15453fe2b634a2c017`
 - **Corrected `ggml/src/ggml.c` SHA-256:**
   `f0e2091159b5d633d0ff7996cca929630bdd2572ed68126c879c43e32d813f8d`
 
@@ -15,10 +16,17 @@
 
 The tracked llama.cpp submodule remains clean at the exact base commit and tree. The build verifies
 the base URL, commit, tree, tracked-source manifest, and license, then creates a disposable detached
-worktree under Cargo's output directory. It disables automatic line-ending conversion, verifies the
-exact correction bytes, applies the correction, proves that only `ggml/src/ggml.c` changed, verifies
-the canonical diff and corrected-file digests, and builds from that effective source. The disposable
-worktree is removed after native evidence is captured, and the base source is verified again.
+worktree under Cargo's output directory. It rematerializes the complete tracked index with automatic
+line-ending conversion disabled, verifies the exact correction bytes, applies the correction, proves
+that only `ggml/src/ggml.c` changed, verifies the canonical diff and corrected-file digests, and
+builds from that effective source. The disposable worktree is removed after native evidence is
+captured, and the base source is verified again.
+The patch and both verification paths use complete object IDs through `git diff --full-index`, so
+the patch digest does not depend on adaptive Git abbreviations in full versus shallow clones. Fixed
+prefix, algorithm, indentation, color, text-conversion, external-diff, and rename settings also
+exclude developer-global diff presentation policy from correction identity.
+License identity comes from the canonical `HEAD:LICENSE` blob while clean source status remains
+mandatory, so clean Windows CRLF checkout bytes do not alter the reviewed upstream identity.
 
 The candidate never uses a stock source identity. Its exact execution identities are:
 
@@ -138,9 +146,13 @@ source and candidate verification, formatting, workflow lint, the locked root su
 llama.cpp suite without untracked state. The checkout is removed after validation.
 
 Local macOS arm64 and isolated Linux aarch64 therefore pass. The workflow is configured for Linux
-x86_64, macOS, and Windows source verification plus debug and release execution. These remote jobs
-have not run because no push was authorized. Windows and remote cross-architecture evidence remain
-explicitly unverified.
+x86_64, macOS, and Windows source verification plus debug and release execution. The first
+authorized remote run, `29416386832`, failed closed before behavioral execution. Linux and macOS
+rejected clone-dependent adaptive object-ID abbreviations in the patch-header serialization;
+Windows rejected the platform-converted working-tree `LICENSE` digest. The correction artifact and
+both verifiers now require complete 40-hex object IDs, and license identity uses the canonical Git
+blob. A corrected remote rerun remains required, so Windows and remote cross-architecture behavioral
+evidence are still explicitly unverified.
 
 ## Final audit and remaining risks
 
@@ -154,7 +166,8 @@ remains in the local proof checkpoint.
 Residual risks are:
 
 - InferSpec must maintain the exact correction until an equivalent reviewed upstream change exists;
-- remote Linux x86_64, macOS, and Windows jobs remain unexecuted;
+- remote Linux x86_64, macOS, and Windows behavioral jobs remain unexecuted after the initial
+  source-identity preflight failed closed, and the corrected rerun remains pending;
 - ASan and native UBSan do not prove absence of every memory or undefined-behavior defect;
 - dormant upstream dynamic-loader code and same-user host filesystem authority remain trusted-build
   risks;

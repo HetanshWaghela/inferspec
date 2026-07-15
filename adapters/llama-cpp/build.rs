@@ -17,7 +17,7 @@ const SOURCE_MANIFEST_SHA256: &str =
 const LICENSE_SHA256: &str = "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d";
 const SOURCE_POLICY: &str = "b9986+inferspec.ggml-graph-size-defined-arithmetic.v1";
 const SOURCE_PATCH_SHA256: &str =
-    "4ae1693819d6289736fba6512f40742c6c4e48e63d29219ae31fcfcafff94dba";
+    "10e4de456e1559b2e7f57fdeca2611d4a6a068ca10fd1f15453fe2b634a2c017";
 const EFFECTIVE_GGML_C_SHA256: &str =
     "f0e2091159b5d633d0ff7996cca929630bdd2572ed68126c879c43e32d813f8d";
 const EFFECTIVE_SOURCE_CHANGED_FILES: &str = "ggml/src/ggml.c\n";
@@ -260,9 +260,8 @@ impl EffectiveSource {
             .expect("effective source has a parent");
         fs::create_dir_all(parent).expect("create effective source parent");
 
-        let mut add = git_command();
-        add.args(["-c", "core.autocrlf=false", "-c", "core.eol=lf"])
-            .arg("-C")
+        let mut add = canonical_effective_source_git_command();
+        add.arg("-C")
             .arg(repository)
             .args(["worktree", "add", "--detach"])
             .arg(effective_path)
@@ -274,6 +273,7 @@ impl EffectiveSource {
             path: effective_path.to_path_buf(),
             active: true,
         };
+        normalize_effective_source_bytes(&effective.path);
         effective.apply_and_verify(patch_path);
         effective
     }
@@ -283,7 +283,7 @@ impl EffectiveSource {
     }
 
     fn apply_and_verify(&mut self, patch: &Path) {
-        let mut check = git_command();
+        let mut check = canonical_effective_source_git_command();
         check
             .arg("-C")
             .arg(&self.path)
@@ -291,7 +291,7 @@ impl EffectiveSource {
             .arg(patch);
         output(&mut check, "check candidate source patch");
 
-        let mut apply = git_command();
+        let mut apply = canonical_effective_source_git_command();
         apply
             .arg("-C")
             .arg(&self.path)
@@ -299,7 +299,7 @@ impl EffectiveSource {
             .arg(patch);
         output(&mut apply, "apply candidate source patch");
 
-        let status = git(
+        let status = canonical_effective_source_git(
             &self.path,
             &["status", "--porcelain=v1", "--untracked-files=all"],
         );
@@ -307,18 +307,40 @@ impl EffectiveSource {
             status, " M ggml/src/ggml.c\n",
             "unexpected effective source status"
         );
-        let changed_files = git(&self.path, &["diff", "--name-only"]);
+        let changed_files = canonical_effective_source_git(
+            &self.path,
+            &[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+                "--name-only",
+                "--no-renames",
+            ],
+        );
         assert_eq!(
             changed_files, EFFECTIVE_SOURCE_CHANGED_FILES,
             "unexpected effective source changed-file set"
         );
         let diff = output(
-            git_command().arg("-C").arg(&self.path).args([
-                "diff",
-                "--unified=0",
-                "--",
-                "ggml/src/ggml.c",
-            ]),
+            canonical_effective_source_git_command()
+                .arg("-C")
+                .arg(&self.path)
+                .args([
+                    "diff",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--no-color",
+                    "--full-index",
+                    "--src-prefix=a/",
+                    "--dst-prefix=b/",
+                    "--diff-algorithm=myers",
+                    "--indent-heuristic",
+                    "--unified=0",
+                    "--no-renames",
+                    "--",
+                    "ggml/src/ggml.c",
+                ]),
             "read effective source diff",
         );
         assert_eq!(
@@ -334,11 +356,14 @@ impl EffectiveSource {
             "wrong corrected ggml source digest"
         );
 
-        let mut diff_check = git_command();
-        diff_check
-            .arg("-C")
-            .arg(&self.path)
-            .args(["diff", "--check"]);
+        let mut diff_check = canonical_effective_source_git_command();
+        diff_check.arg("-C").arg(&self.path).args([
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--check",
+        ]);
         output(&mut diff_check, "check effective source diff");
     }
 
@@ -382,6 +407,15 @@ impl Drop for EffectiveSource {
             .args(["worktree", "prune"])
             .output();
     }
+}
+
+fn normalize_effective_source_bytes(path: &Path) {
+    let mut checkout = canonical_effective_source_git_command();
+    checkout
+        .arg("-C")
+        .arg(path)
+        .args(["checkout-index", "--all", "--force"]);
+    output(&mut checkout, "normalize effective llama.cpp source bytes");
 }
 
 fn prune_worktrees(repository: &Path) {
@@ -731,8 +765,18 @@ fn verify_source(source: &Path) {
         SOURCE_MANIFEST_SHA256,
         "wrong source manifest"
     );
-    let license = fs::read(source.join("LICENSE")).expect("read llama.cpp license");
-    assert_eq!(sha256(&license), LICENSE_SHA256, "wrong llama.cpp license");
+    let license = output(
+        git_command()
+            .arg("-C")
+            .arg(source)
+            .args(["cat-file", "blob", "HEAD:LICENSE"]),
+        "read canonical llama.cpp license blob",
+    );
+    assert_eq!(
+        sha256(&license.stdout),
+        LICENSE_SHA256,
+        "wrong llama.cpp license"
+    );
 }
 
 fn configure(source: &Path, build_dir: &Path, definitions: &[(&str, &str)]) {
@@ -1081,6 +1125,16 @@ fn git(source: &Path, args: &[&str]) -> String {
     )
 }
 
+fn canonical_effective_source_git(source: &Path, args: &[&str]) -> String {
+    output_text(
+        canonical_effective_source_git_command()
+            .arg("-C")
+            .arg(source)
+            .args(args),
+        "inspect canonical effective llama.cpp source",
+    )
+}
+
 fn git_command() -> Command {
     let mut git = command("git");
     for (key, _) in env::vars_os() {
@@ -1088,6 +1142,12 @@ fn git_command() -> Command {
             git.env_remove(key);
         }
     }
+    git
+}
+
+fn canonical_effective_source_git_command() -> Command {
+    let mut git = git_command();
+    git.args(["-c", "core.autocrlf=false", "-c", "core.eol=lf"]);
     git
 }
 

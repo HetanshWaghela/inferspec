@@ -1,7 +1,8 @@
 # A3 llama.cpp b9986 proof spike
 
 - **Status:** local `A3-LLAMA-10` validation complete for the separately identified private
-  candidate; configured remote portability jobs remain unexecuted
+  candidate; initial remote run `29416386832` failed closed in source-identity preflight and a
+  corrected portability rerun remains pending
 - **Task ID:** `A3-LLAMA-01` through `A3-LLAMA-10`
 - **Decision:** Prove the neutral seams with a pinned b9986 baseline, the exact defined-arithmetic
   correction, and separately identified graph instrumentation
@@ -78,8 +79,9 @@ Expected evidence:
 The primary behavioral command is necessary but not sufficient. Local completion also requires
 every format, clippy, warnings-denied documentation, dependency-policy, native
 cache/source/symbol, sanitizer, clean recursive-checkout, and available host execution gate in
-this contract. Configured remote macOS and Windows jobs remain required portability evidence before
-promotion if this branch is pushed with explicit permission.
+this contract. Initial remote run `29416386832` stopped at source-identity preflight before
+behavioral portability checks. A corrected remote Linux x86_64, macOS, and Windows rerun remains
+required before promotion.
 
 Do not:
 

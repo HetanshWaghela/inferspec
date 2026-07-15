@@ -20,10 +20,33 @@ const LLAMA_SUBMODULE_PATH: &str = "adapters/llama-cpp/vendor/llama.cpp";
 const LLAMA_CANDIDATE_PATCH_PATH: &str =
     "adapters/llama-cpp/patches/ggml-graph-size-defined-arithmetic.patch";
 const LLAMA_CANDIDATE_PATCH_SHA256: &str =
-    "4ae1693819d6289736fba6512f40742c6c4e48e63d29219ae31fcfcafff94dba";
+    "10e4de456e1559b2e7f57fdeca2611d4a6a068ca10fd1f15453fe2b634a2c017";
 const LLAMA_CANDIDATE_GGML_C_SHA256: &str =
     "f0e2091159b5d633d0ff7996cca929630bdd2572ed68126c879c43e32d813f8d";
 const LLAMA_CANDIDATE_CHANGED_FILES: &str = "ggml/src/ggml.c";
+const LLAMA_CANDIDATE_CHANGED_FILE_ARGUMENTS: &[&str] = &[
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--name-only",
+    "--no-renames",
+];
+const LLAMA_CANDIDATE_DIFF_ARGUMENTS: &[&str] = &[
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--full-index",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--diff-algorithm=myers",
+    "--indent-heuristic",
+    "--unified=0",
+    "--no-renames",
+    "--",
+    "ggml/src/ggml.c",
+];
 
 fn main() -> ExitCode {
     match env::args().nth(1).as_deref() {
@@ -125,10 +148,14 @@ fn collect_llama_source_facts(
             &["status", "--porcelain=v1", "--untracked-files=all"],
         )?,
         manifest_sha256: sha256_hex(&git_bytes(source, &["ls-files", "-s"])?),
-        license_sha256: sha256_hex(
-            &fs::read(source.join("LICENSE")).map_err(|_| "llama.cpp LICENSE is unreadable")?,
-        ),
+        license_sha256: collect_llama_license_sha256(source)?,
     })
+}
+
+fn collect_llama_license_sha256(source: &Path) -> Result<String, &'static str> {
+    let bytes = git_bytes(source, &["cat-file", "blob", "HEAD:LICENSE"])
+        .map_err(|_| "llama.cpp LICENSE blob is unreadable")?;
+    Ok(sha256_hex(&bytes))
 }
 
 fn verify_llama_candidate() -> ExitCode {
@@ -181,17 +208,17 @@ fn verify_llama_candidate() -> ExitCode {
     let facts = (|| {
         git_apply(&worktree.path, &patch, true)?;
         git_apply(&worktree.path, &patch, false)?;
-        let diff = git_bytes(
-            &worktree.path,
-            &["diff", "--unified=0", "--", "ggml/src/ggml.c"],
-        )?;
+        let diff = canonical_candidate_git_bytes(&worktree.path, LLAMA_CANDIDATE_DIFF_ARGUMENTS)?;
         Ok::<_, &'static str>(LlamaCandidateFacts {
             patch_sha256: sha256_hex(&patch_bytes),
-            status: git_text(
+            status: canonical_candidate_git_text(
                 &worktree.path,
                 &["status", "--porcelain=v1", "--untracked-files=all"],
             )?,
-            changed_files: git_text(&worktree.path, &["diff", "--name-only"])?,
+            changed_files: canonical_candidate_git_text(
+                &worktree.path,
+                LLAMA_CANDIDATE_CHANGED_FILE_ARGUMENTS,
+            )?,
             diff_sha256: sha256_hex(&diff),
             effective_ggml_c_sha256: sha256_hex(
                 &fs::read(worktree.path.join("ggml/src/ggml.c"))
@@ -234,8 +261,7 @@ impl CandidateWorktree {
             }
             fs::remove_dir_all(path).map_err(|_| "stale worktree could not be removed")?;
         }
-        let output = git_command()
-            .args(["-c", "core.autocrlf=false", "-c", "core.eol=lf"])
+        let output = canonical_candidate_git_command()
             .current_dir(repository)
             .args(["worktree", "add", "--detach"])
             .arg(path)
@@ -245,11 +271,26 @@ impl CandidateWorktree {
         if !output.status.success() {
             return Err("git rejected the candidate worktree");
         }
-        Ok(Self {
+        let worktree = Self {
             repository: repository.to_path_buf(),
             path: path.to_path_buf(),
-        })
+        };
+        normalize_candidate_worktree_bytes(&worktree.path)?;
+        Ok(worktree)
     }
+}
+
+fn normalize_candidate_worktree_bytes(path: &Path) -> Result<(), &'static str> {
+    let output = canonical_candidate_git_command()
+        .current_dir(path)
+        .args(["checkout-index", "--all", "--force"])
+        .output()
+        .map_err(|_| "git could not normalize candidate source bytes")?;
+    output
+        .status
+        .success()
+        .then_some(())
+        .ok_or("git rejected candidate source normalization")
 }
 
 impl Drop for CandidateWorktree {
@@ -267,7 +308,7 @@ impl Drop for CandidateWorktree {
 }
 
 fn git_apply(current_dir: &Path, patch: &Path, check: bool) -> Result<(), &'static str> {
-    let mut command = git_command();
+    let mut command = canonical_candidate_git_command();
     command
         .current_dir(current_dir)
         .args(["apply", "--unidiff-zero"]);
@@ -283,6 +324,31 @@ fn git_apply(current_dir: &Path, patch: &Path, check: bool) -> Result<(), &'stat
         .success()
         .then_some(())
         .ok_or("git rejected the candidate correction")
+}
+
+fn canonical_candidate_git_text(
+    current_dir: &Path,
+    arguments: &[&str],
+) -> Result<String, &'static str> {
+    let bytes = canonical_candidate_git_bytes(current_dir, arguments)?;
+    let value = String::from_utf8(bytes).map_err(|_| "git returned non-UTF-8 candidate data")?;
+    Ok(value.trim_end_matches(['\r', '\n']).to_owned())
+}
+
+fn canonical_candidate_git_bytes(
+    current_dir: &Path,
+    arguments: &[&str],
+) -> Result<Vec<u8>, &'static str> {
+    let output = canonical_candidate_git_command()
+        .current_dir(current_dir)
+        .args(arguments)
+        .output()
+        .map_err(|_| "git could not inspect the candidate source")?;
+    output
+        .status
+        .success()
+        .then_some(output.stdout)
+        .ok_or("git rejected the candidate source query")
 }
 
 fn git_text(current_dir: &Path, arguments: &[&str]) -> Result<String, &'static str> {
@@ -311,6 +377,12 @@ fn git_command() -> Command {
             command.env_remove(key);
         }
     }
+    command
+}
+
+fn canonical_candidate_git_command() -> Command {
+    let mut command = git_command();
+    command.args(["-c", "core.autocrlf=false", "-c", "core.eol=lf"]);
     command
 }
 
@@ -474,9 +546,15 @@ fn analyze_candle_features(tree: &str) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::{
-        LlamaCandidateFacts, LlamaSourceFacts, analyze_candle_features,
-        analyze_llama_candidate_facts, analyze_llama_source_facts, analyze_reference_libm_features,
+        CandidateWorktree, LLAMA_CANDIDATE_DIFF_ARGUMENTS, LLAMA_CANDIDATE_PATCH_PATH,
+        LLAMA_LICENSE_SHA256, LLAMA_SUBMODULE_PATH, LlamaCandidateFacts, LlamaSourceFacts,
+        analyze_candle_features, analyze_llama_candidate_facts, analyze_llama_source_facts,
+        analyze_reference_libm_features, collect_llama_license_sha256, sha256_hex, workspace,
     };
+    use std::fs;
+    use std::sync::Mutex;
+
+    static LLAMA_WORKTREE_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     fn exact_llama_source() -> LlamaSourceFacts {
         LlamaSourceFacts {
@@ -493,11 +571,11 @@ mod tests {
 
     fn exact_llama_candidate() -> LlamaCandidateFacts {
         LlamaCandidateFacts {
-            patch_sha256: "4ae1693819d6289736fba6512f40742c6c4e48e63d29219ae31fcfcafff94dba"
+            patch_sha256: "10e4de456e1559b2e7f57fdeca2611d4a6a068ca10fd1f15453fe2b634a2c017"
                 .to_owned(),
             status: " M ggml/src/ggml.c".to_owned(),
             changed_files: "ggml/src/ggml.c".to_owned(),
-            diff_sha256: "4ae1693819d6289736fba6512f40742c6c4e48e63d29219ae31fcfcafff94dba"
+            diff_sha256: "10e4de456e1559b2e7f57fdeca2611d4a6a068ca10fd1f15453fe2b634a2c017"
                 .to_owned(),
             effective_ggml_c_sha256:
                 "f0e2091159b5d633d0ff7996cca929630bdd2572ed68126c879c43e32d813f8d".to_owned(),
@@ -542,6 +620,106 @@ mod tests {
                 "field {field}"
             );
         }
+    }
+
+    #[test]
+    fn candidate_diff_identity_is_independent_of_object_database_abbreviations() {
+        for argument in [
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--full-index",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "--diff-algorithm=myers",
+            "--indent-heuristic",
+            "--unified=0",
+            "--no-renames",
+        ] {
+            assert!(
+                LLAMA_CANDIDATE_DIFF_ARGUMENTS.contains(&argument),
+                "candidate diff must fix {argument}"
+            );
+        }
+
+        let patch = fs::read_to_string(workspace().join(LLAMA_CANDIDATE_PATCH_PATH)).unwrap();
+        let index_line = patch.lines().nth(1).expect("patch has an index line");
+        let object_ids = index_line
+            .strip_prefix("index ")
+            .and_then(|line| line.split_once(' '))
+            .map(|(ids, _)| ids)
+            .and_then(|ids| ids.split_once(".."))
+            .expect("patch index line contains old and new object IDs");
+        assert_eq!(object_ids.0.len(), 40, "old object ID must be complete");
+        assert_eq!(object_ids.1.len(), 40, "new object ID must be complete");
+        assert!(
+            object_ids
+                .0
+                .bytes()
+                .chain(object_ids.1.bytes())
+                .all(|byte| byte.is_ascii_hexdigit()),
+            "object IDs must be hexadecimal"
+        );
+    }
+
+    #[test]
+    fn license_identity_is_independent_of_worktree_line_endings() {
+        let _worktree_guard = LLAMA_WORKTREE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let source = workspace().join(LLAMA_SUBMODULE_PATH);
+        let worktree_path = std::env::temp_dir().join(format!(
+            "inferspec-llama-license-identity-test-{}",
+            std::process::id()
+        ));
+        let worktree = CandidateWorktree::create(&source, &worktree_path).unwrap();
+        let license_path = worktree.path.join("LICENSE");
+        let lf = fs::read(&license_path).unwrap();
+        let crlf = String::from_utf8(lf)
+            .unwrap()
+            .replace("\r\n", "\n")
+            .replace('\n', "\r\n")
+            .into_bytes();
+        fs::write(&license_path, &crlf).unwrap();
+
+        assert_ne!(sha256_hex(&crlf), LLAMA_LICENSE_SHA256);
+        assert_eq!(
+            collect_llama_license_sha256(&worktree.path).unwrap(),
+            LLAMA_LICENSE_SHA256
+        );
+    }
+
+    #[test]
+    fn candidate_worktree_normalization_restores_canonical_source_bytes() {
+        let _worktree_guard = LLAMA_WORKTREE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let source = workspace().join(LLAMA_SUBMODULE_PATH);
+        let worktree_path = std::env::temp_dir().join(format!(
+            "inferspec-llama-candidate-eol-test-{}",
+            std::process::id()
+        ));
+        let worktree = CandidateWorktree::create(&source, &worktree_path).unwrap();
+        let ggml_path = worktree.path.join("ggml/src/ggml.c");
+        let canonical = super::git_bytes(
+            &worktree.path,
+            &["cat-file", "blob", "HEAD:ggml/src/ggml.c"],
+        )
+        .unwrap();
+        let crlf = String::from_utf8(canonical.clone())
+            .unwrap()
+            .replace("\r\n", "\n")
+            .replace('\n', "\r\n")
+            .into_bytes();
+        fs::write(&ggml_path, &crlf).unwrap();
+        assert_ne!(sha256_hex(&crlf), sha256_hex(&canonical));
+
+        super::normalize_candidate_worktree_bytes(&worktree.path).unwrap();
+
+        assert_eq!(
+            sha256_hex(&fs::read(&ggml_path).unwrap()),
+            sha256_hex(&canonical)
+        );
     }
 
     #[test]

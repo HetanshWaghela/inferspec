@@ -108,9 +108,10 @@ above.
   execution modes also pass the complete release suite.
 - The prepared GitHub Actions workflow adds ordinary Linux, ASan, unsuppressed UBSan, RSS,
   disconnected-network, nested dependency, and macOS/Windows debug plus release gates. It passes
-  `actionlint` 1.7.12 with ShellCheck integration. A private `origin` now exists, but the current
-  branch and new jobs have not been pushed, so none of these new remote jobs has executed. Existing
-  remote CI evidence predates the llama.cpp spike.
+  `actionlint` 1.7.12 with ShellCheck integration. At the time of this stock-source review, a private
+  `origin` existed but the branch had not been pushed, so remote CI evidence predated the llama.cpp
+  spike. The later candidate run `29416386832` stopped at source-identity preflight and did not add
+  behavioral or sanitizer evidence for this historical stock finding.
 - A disposable A10 proof commit was recursively cloned into a second fresh directory. Its parent
   and submodule worktrees were clean, source verification and all three formatting gates passed,
   the workflow passed `actionlint`, and the complete root and llama debug suites passed. Both

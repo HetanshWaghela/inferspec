@@ -394,7 +394,7 @@ fn three_fresh_processes_per_mode_are_repeatable_and_instrumentation_neutral() {
         );
         assert_eq!(
             dispatch["source_patch_sha256"],
-            "4ae1693819d6289736fba6512f40742c6c4e48e63d29219ae31fcfcafff94dba"
+            "10e4de456e1559b2e7f57fdeca2611d4a6a068ca10fd1f15453fe2b634a2c017"
         );
         assert_eq!(
             dispatch["effective_ggml_c_sha256"],

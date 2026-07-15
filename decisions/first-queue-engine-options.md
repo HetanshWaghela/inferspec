@@ -1,7 +1,7 @@
 # First queue external-engine options
 
 - **Status:** Candle and the separately identified llama.cpp candidate are locally validated;
-  first queue promotion decision remains architect-owned
+  corrected remote portability rerun and first queue promotion decision remain pending
 - **Research snapshot:** 2026-07-13
 - **Decision owner:** InferSpec architect
 - **Governing plan:** `inferspec_final_flexible_plan.md`, first queue review after F-10
@@ -414,9 +414,12 @@ llama.cpp then supplies the more independent execution path and richer dispatch 
 - The llama.cpp correction is an InferSpec-maintained source delta until an equivalent reviewed
   upstream commit is available. Its exact patch and effective-source digests are part of dispatch
   identity and must change if the correction changes.
-- Local macOS arm64 and isolated Linux aarch64 runs are positive evidence. Configured remote Linux
-  x86_64, macOS, and Windows jobs have not executed because this branch has not been pushed. Windows
-  execution and cross-architecture drift therefore remain unverified.
+- Local macOS arm64 and isolated Linux aarch64 runs are positive evidence. Initial remote run
+  `29416386832` failed closed in source-identity preflight. Linux and macOS exposed clone-dependent
+  adaptive Git object-ID abbreviations in the reviewed diff serialization; Windows exposed a
+  working-tree CRLF dependency in license hashing. The correction and both verifiers now use
+  complete diff object IDs and the canonical license blob. A corrected remote Linux x86_64, macOS,
+  and Windows rerun remains required, so execution and cross-architecture drift remain unverified.
 - Official Rust does not support UBSan instrumentation. The native C/C++ closure passes unsuppressed
   UBSan, while the separate ASan job instruments the rebuilt Rust standard library, Rust code, and
   native closure together. This boundary must not be overstated.
@@ -486,7 +489,7 @@ promotion decision described above.
 - **Candidate result:** policy `b9986+inferspec.ggml-graph-size-defined-arithmetic.v1` replaces only
   size-only null-pointer accumulation with checked integer arithmetic under a distinct identity
 - **Correction SHA-256:**
-  `4ae1693819d6289736fba6512f40742c6c4e48e63d29219ae31fcfcafff94dba`
+  `10e4de456e1559b2e7f57fdeca2611d4a6a068ca10fd1f15453fe2b634a2c017`
 - **Effective `ggml/src/ggml.c` SHA-256:**
   `f0e2091159b5d633d0ff7996cca929630bdd2572ed68126c879c43e32d813f8d`
 - **Scientific checkpoint:** 74 real-layout cases pass across alignment, bitset-word, hash-prime,
@@ -499,8 +502,8 @@ promotion decision described above.
 - **Upstream check:** official repository HEAD
   `f955e394bf94e01e5e36186d13c985727e5ef5b5` retains the same operation as of 2026-07-15; the two
   intervening commits are unrelated and no matching correction pull request was found
-- **Remaining evidence:** configured remote Linux x86_64, macOS, and Windows jobs have not executed
-  because no push was authorized
+- **Remaining evidence:** corrected remote Linux x86_64, macOS, and Windows behavioral execution;
+  initial run `29416386832` failed closed in source-identity preflight before those checks
 - **Rejected:** suppressing the check, patching while retaining stock identity, or repinning only to
   make the gate green
 - **Not activated:** numerical cross-engine comparison, engine integration, later Gate A expansion,

@@ -94,7 +94,7 @@ fn assert_candidate_source_identity(evidence: NativeBuildEvidence) {
     );
     assert_eq!(
         evidence.source_patch_sha256(),
-        "4ae1693819d6289736fba6512f40742c6c4e48e63d29219ae31fcfcafff94dba"
+        "10e4de456e1559b2e7f57fdeca2611d4a6a068ca10fd1f15453fe2b634a2c017"
     );
     assert_eq!(
         evidence.effective_ggml_c_sha256(),

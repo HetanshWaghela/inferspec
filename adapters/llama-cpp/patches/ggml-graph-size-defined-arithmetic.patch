@@ -1,5 +1,5 @@
 diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
-index 5d8804991..269889a4f 100644
+index 5d880499169996ce6d9af771f92462063748f7eb..269889a4f9999ec22f349bfdf2785b10ed5684c5 100644
 --- a/ggml/src/ggml.c
 +++ b/ggml/src/ggml.c
 @@ -7163,0 +7164,14 @@ static void * incr_ptr_aligned(void ** p, size_t size, size_t align) {

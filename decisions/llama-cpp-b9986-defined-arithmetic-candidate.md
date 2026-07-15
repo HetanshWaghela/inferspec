@@ -1,14 +1,15 @@
 # llama.cpp b9986 defined-arithmetic candidate
 
-- **Status:** private local validation complete; promotion remains remote-portability and
-  architect-review gated
+- **Status:** private local validation complete; the first remote run failed closed on
+  checkout-dependent source identity, and promotion remains corrected-rerun plus architect-review
+  gated
 - **Task:** `A3-LLAMA-10`
 - **Base source:** unmodified llama.cpp `b9986` at
   `91c631b21d6e5d09e9c6659efdf6baeef5a44ddb`, tree
   `17e857349a47a0010e494c4fb8cca692a68bd1e1`
 - **Candidate policy:** `b9986+inferspec.ggml-graph-size-defined-arithmetic.v1`
 - **Correction:** `adapters/llama-cpp/patches/ggml-graph-size-defined-arithmetic.patch`
-- **Correction SHA-256:** `4ae1693819d6289736fba6512f40742c6c4e48e63d29219ae31fcfcafff94dba`
+- **Correction SHA-256:** `10e4de456e1559b2e7f57fdeca2611d4a6a068ca10fd1f15453fe2b634a2c017`
 - **Corrected `ggml/src/ggml.c` SHA-256:**
   `f0e2091159b5d633d0ff7996cca929630bdd2572ed68126c879c43e32d813f8d`
 - **Decision owner:** InferSpec architect
@@ -68,10 +69,24 @@ all checked-arithmetic limits, so no admitted request gains or loses capability.
 The tracked submodule stays at the exact clean base commit. The build creates a disposable detached
 worktree from that commit under Cargo's output directory, verifies the correction digest, applies it,
 proves that only `ggml/src/ggml.c` changed, verifies the corrected-file digest, and builds CMake from
-that effective source. Worktree checkout forces LF bytes with automatic line-ending conversion off,
-so source digests are identical on Linux, macOS, and Windows. It removes the disposable worktree
-after the native archives and evidence are captured. Build failure must leave neither a mislabeled
-binary nor a modified submodule.
+that effective source. After worktree creation, the complete tracked index is rematerialized with
+automatic line-ending conversion disabled, so source bytes and digests are identical on Linux,
+macOS, and Windows even when the baseline repository records `core.autocrlf=true`. It removes the
+disposable worktree after the native archives and evidence are captured. Build failure must leave
+neither a mislabeled binary nor a modified submodule.
+
+The correction patch records complete 40-hex object IDs in its index header. Both independent
+verification paths generate the effective diff with `git diff --full-index`, so exact correction
+identity is independent of the clone's object count and Git's adaptive abbreviation length. This
+canonical diff also fixes prefixes, algorithm, indentation, color, text-conversion, external-diff,
+and rename behavior rather than inheriting developer-global presentation settings. The
+canonicalization changes only patch metadata and its digest. The mathematical hunks and corrected
+`ggml/src/ggml.c` digest remain unchanged.
+
+The pinned license identity is the canonical `HEAD:LICENSE` Git blob, not platform-converted
+working-tree bytes. Clean status is still required, while a clean Windows checkout may represent
+that text blob with CRLF bytes. This keeps license policy tied to reviewed upstream content without
+making it depend on checkout line-ending configuration.
 
 The build and dispatch records must include all of the following:
 
@@ -109,8 +124,9 @@ Acceptance coverage is activated before build orchestration changes. Promotion r
    recovery mode, or check suppression is allowed.
 7. **Build closure:** compile-command and cache audits retain portable CPU-only, static, no-fast-math,
    no host-ISA tuning, no accelerator, no RPC, no server, and no network assumptions.
-8. **Portability:** local macOS and isolated Linux equivalents pass. Configured macOS and Windows CI
-   jobs remain required remote evidence if the branch is later pushed with explicit permission.
+8. **Portability:** local macOS and isolated Linux equivalents pass. Configured Linux x86_64,
+   macOS, and Windows CI jobs remain required remote evidence. Initial run `29416386832` stopped at
+   source-identity preflight, so it supplies no behavioral portability evidence.
 9. **Fresh checkout:** a recursive disposable checkout reproduces source verification, candidate
    construction, formatting, tests, documentation, and policy checks without using untracked state.
 10. **Audit:** a final diff, source-identity, overflow, cleanup, determinism, security, scope, and
@@ -121,8 +137,12 @@ signatures, fixture outputs, comparison policy, capability claims, or the mathem
 
 The local acceptance result is recorded in
 [`llama-cpp-b9986-spike-evidence.md`](llama-cpp-b9986-spike-evidence.md). All locally executable
-items pass. Configured remote Linux x86_64, macOS, and Windows jobs remain required before promotion
-because no push was authorized.
+items pass. The first authorized remote run, GitHub Actions run `29416386832`, rejected every job
+before behavioral evidence. Linux and macOS reached the effective-diff check, where the shallow
+submodule produced 7-character adaptive object-ID abbreviations while the reviewed local patch
+contained 9-character abbreviations. Windows failed earlier because clean-checkout CRLF conversion
+changed the working-tree `LICENSE` bytes. The corrected verifier uses complete diff object IDs and
+the canonical license blob. A corrected remote rerun remains required before promotion.
 
 ## Residual risks
 
