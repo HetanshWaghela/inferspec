@@ -6,6 +6,9 @@ use inferspec_llama_cpp_adapter::{
 use std::fs;
 use std::path::Path;
 
+#[path = "../build_path.rs"]
+mod build_path;
+
 #[test]
 fn graph_identity_is_complete_and_instrumentation_disagreement_fails_closed() {
     let signatures = graph_signature_evidence();
@@ -84,4 +87,42 @@ fn adapter_call_surface_and_executable_directories_remain_contained() {
             "unexpected backend libraries: {candidates:?}"
         );
     }
+}
+
+#[test]
+fn effective_source_staging_avoids_nested_target_paths() {
+    let build = include_str!("../build.rs");
+    let temp = Path::new(r"C:\Users\runneradmin\AppData\Local\Temp");
+    let debug = Path::new(r"D:\a\inferspec\target\debug\out");
+    let release = Path::new(r"D:\a\inferspec\target\release\out");
+    let first = build_path::effective_source_worktree_path(temp, debug, path_test_digest);
+    let repeated = build_path::effective_source_worktree_path(temp, debug, path_test_digest);
+    let distinct = build_path::effective_source_worktree_path(temp, release, path_test_digest);
+
+    assert_eq!(first, repeated);
+    assert_ne!(first, distinct);
+    let leaf = first.file_name().unwrap().to_str().unwrap();
+    assert_eq!(leaf.len(), 40);
+    assert!(leaf.starts_with("is-lcpp-"));
+    assert!(
+        leaf[8..]
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+    );
+    let windows_path_budget = temp.as_os_str().as_encoded_bytes().len() + 1 + leaf.len() + 1 + 161;
+    assert!(windows_path_budget < 260);
+    assert!(build.contains("effective_source_worktree_path(&env::temp_dir(), &out_dir, sha256)"));
+    assert!(
+        !build.contains("&out_dir.join(\"llama-effective-source\")"),
+        "a full upstream worktree must not be nested under Cargo OUT_DIR"
+    );
+}
+
+fn path_test_digest(bytes: &[u8]) -> String {
+    let digit = if bytes.windows(7).any(|window| window == b"release") {
+        'b'
+    } else {
+        'a'
+    };
+    std::iter::repeat_n(digit, 64).collect()
 }

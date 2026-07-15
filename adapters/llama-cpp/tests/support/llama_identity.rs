@@ -207,6 +207,7 @@ fn adapter_source_digest() -> BlobDigest {
         include_bytes!("../../Cargo.toml").as_slice(),
         include_bytes!("../../Cargo.lock").as_slice(),
         include_bytes!("../../build.rs").as_slice(),
+        include_bytes!("../../build_path.rs").as_slice(),
         include_bytes!("../../patches/ggml-graph-size-defined-arithmetic.patch").as_slice(),
         include_bytes!("../../native/inferspec_llama_bridge.h").as_slice(),
         include_bytes!("../../native/inferspec_llama_bridge.cpp").as_slice(),

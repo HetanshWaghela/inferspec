@@ -1,5 +1,7 @@
 //! Exact source verification and portable native-build orchestration.
 
+mod build_path;
+
 use std::env;
 use std::ffi::OsStr;
 use std::fmt::Write;
@@ -9,6 +11,8 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+
+use build_path::effective_source_worktree_path;
 
 const SOURCE_COMMIT: &str = "91c631b21d6e5d09e9c6659efdf6baeef5a44ddb";
 const SOURCE_TREE: &str = "17e857349a47a0010e494c4fb8cca692a68bd1e1";
@@ -117,10 +121,6 @@ const X86_DEFINITIONS: &[(&str, &str)] = &[
     ("GGML_AMX_BF16", "OFF"),
 ];
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "the native proof build keeps its ordered audit and evidence pipeline linear"
-)]
 fn main() {
     emit_rerun_policy();
     reject_ambient_overrides();
@@ -142,11 +142,9 @@ fn main() {
     }
 
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
-    let mut effective_source = EffectiveSource::create(
-        &source,
-        &source_patch,
-        &out_dir.join("llama-effective-source"),
-    );
+    let effective_source_path = effective_source_worktree_path(&env::temp_dir(), &out_dir, sha256);
+    let mut effective_source =
+        EffectiveSource::create(&source, &source_patch, &effective_source_path);
     let build_dir = out_dir.join("llama-build");
     if build_dir.exists() {
         fs::remove_dir_all(&build_dir).expect("remove stale native build directory");
@@ -651,6 +649,7 @@ fn emit_rerun_policy() {
     println!("cargo:rerun-if-changed={SOURCE_PATCH}");
     println!("cargo:rerun-if-changed=native");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=build_path.rs");
     println!("cargo:rerun-if-env-changed=INFERSPEC_LLAMA_SANITIZER");
     for variable in [
         "AR",
