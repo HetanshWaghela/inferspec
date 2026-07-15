@@ -28,9 +28,12 @@ struct BridgeStatus(i32);
 
 impl BridgeStatus {
     const OK: Self = Self(0);
+    #[cfg(test)]
     const INVALID_ARGUMENT: Self = Self(1);
+    #[cfg(test)]
     const EXCEPTION: Self = Self(8);
 
+    #[cfg(test)]
     const fn is_exception(self) -> bool {
         self.0 == Self::EXCEPTION.0
     }
@@ -42,6 +45,20 @@ pub(crate) struct StockRun {
     token_ids: Vec<u32>,
     committed_positions: u32,
     evidence: RuntimeEvidence,
+}
+
+impl StockRun {
+    pub(crate) fn logits(&self) -> &[f32] {
+        &self.logits
+    }
+
+    pub(crate) fn token_ids(&self) -> &[u32] {
+        &self.token_ids
+    }
+
+    pub(crate) const fn committed_positions(&self) -> u32 {
+        self.committed_positions
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -263,14 +280,17 @@ fn decode_output(output: FfiOutput, input: &FfiInput) -> Result<StockRun, StockE
     })
 }
 
+#[cfg(test)]
 fn model_load_count() -> u64 {
     ffi::model_load_count()
 }
 
+#[cfg(test)]
 fn bridge_forced_exception_status() -> BridgeStatus {
     ffi::force_exception()
 }
 
+#[cfg(test)]
 fn bridge_null_argument_statuses() -> [BridgeStatus; 2] {
     [ffi::null_input(), ffi::null_output()]
 }
@@ -545,7 +565,9 @@ mod ffi {
             input: *const FfiInput,
             output: *mut FfiOutput,
         ) -> i32;
+        #[cfg(test)]
         fn inferspec_llama_model_load_count() -> u64;
+        #[cfg(test)]
         fn inferspec_llama_force_exception() -> i32;
     }
 
@@ -557,19 +579,23 @@ mod ffi {
         BridgeStatus(unsafe { inferspec_llama_stock_run(native_handle, input, output) })
     }
 
+    #[cfg(test)]
     pub(super) fn model_load_count() -> u64 {
         unsafe { inferspec_llama_model_load_count() }
     }
 
+    #[cfg(test)]
     pub(super) fn force_exception() -> BridgeStatus {
         BridgeStatus(unsafe { inferspec_llama_force_exception() })
     }
 
+    #[cfg(test)]
     pub(super) fn null_input() -> BridgeStatus {
         let mut output = FfiOutput::default();
         BridgeStatus(unsafe { inferspec_llama_stock_run(-1, std::ptr::null(), &raw mut output) })
     }
 
+    #[cfg(test)]
     pub(super) fn null_output() -> BridgeStatus {
         let input = FfiInput {
             prompt_length: 0,

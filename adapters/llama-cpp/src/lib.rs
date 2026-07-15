@@ -1,9 +1,9 @@
 //! Pinned llama.cpp b9986 proof adapter.
 
 mod gguf;
-#[cfg(test)]
 mod native;
 mod native_build;
+mod server;
 
 use inferspec_protocol::{
     Architecture, CapabilityPredicate, ContextConstraint, Device, NumericType, ObservablePoint,
@@ -12,6 +12,7 @@ use inferspec_protocol::{
 
 pub use gguf::{DerivedArtifactEvidence, GgufError, derive_artifact_evidence};
 pub use native_build::{NativeBuildEvidence, native_build_evidence};
+pub use server::serve_stock_stdio;
 
 /// Stable stock-adapter implementation identity for the bounded proof path.
 pub const STOCK_ADAPTER_ID: &str = "inferspec.llama-cpp-b9986-stock-cpu.v1";

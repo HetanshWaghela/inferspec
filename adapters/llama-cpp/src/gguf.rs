@@ -69,13 +69,11 @@ pub struct DerivedArtifactEvidence {
     digest: BlobDigest,
 }
 
-#[cfg(test)]
 pub(crate) struct VerifiedArtifact {
     bytes: Vec<u8>,
     evidence: DerivedArtifactEvidence,
 }
 
-#[cfg(test)]
 impl VerifiedArtifact {
     pub(crate) fn bytes(&self) -> &[u8] {
         &self.bytes
@@ -129,7 +127,6 @@ pub fn derive_artifact_evidence(
     Ok(evidence_from(verified))
 }
 
-#[cfg(test)]
 pub(crate) fn derive_verified_artifact(
     model: &ModelSpec,
     source: &[u8],
