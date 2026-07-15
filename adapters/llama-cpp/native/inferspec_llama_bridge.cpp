@@ -30,8 +30,12 @@ constexpr uint32_t kMaximumTokens = 5;
 
 static_assert(sizeof(float) == sizeof(uint32_t));
 static_assert(std::is_same<llama_token, int32_t>::value);
+static_assert(std::is_standard_layout<inferspec_llama_input>::value);
+static_assert(std::is_standard_layout<inferspec_llama_output>::value);
+static_assert(std::is_standard_layout<inferspec_llama_instrumented_output>::value);
 
 std::atomic<uint64_t> g_model_load_count{0};
+std::atomic<uint32_t> g_instrumentation_fault{0};
 std::once_flag g_backend_once;
 
 void discard_log(enum ggml_log_level, const char *, void *) {}
@@ -98,6 +102,246 @@ struct context_deleter {
 
 using model_ptr = std::unique_ptr<llama_model, model_deleter>;
 using context_ptr = std::unique_ptr<llama_context, context_deleter>;
+
+enum class graph_phase : uint32_t {
+    prefill = 1,
+    decode = 2,
+};
+
+enum class observation_target : uint32_t {
+    none = 0,
+    query = 1,
+    key = 2,
+    value = 4,
+    final_norm = 8,
+};
+
+struct instrumentation_state {
+    inferspec_llama_instrumented_output & output;
+    graph_phase phase = graph_phase::prefill;
+    uint32_t token_count = 0;
+    uint32_t ordinal = 0;
+    uint32_t selected = 0;
+    uint32_t observed = 0;
+    size_t signature_length = 0;
+    bool failed = false;
+    std::array<uint8_t, INFERSPEC_LLAMA_SIGNATURE_BYTES> signature{};
+    std::array<uint8_t, 64 * 1024> tensor_bytes{};
+
+    explicit instrumentation_state(inferspec_llama_instrumented_output & value) : output(value) {}
+
+    bool append(const char * text, size_t length) {
+        if (length > signature.size() - signature_length) {
+            failed = true;
+            return false;
+        }
+        std::memcpy(signature.data() + signature_length, text, length);
+        signature_length += length;
+        return true;
+    }
+
+    void begin(graph_phase next, uint32_t tokens) {
+        phase = next;
+        token_count = tokens;
+        ordinal = 0;
+        selected = 0;
+        observed = 0;
+        signature_length = 0;
+        failed = false;
+        signature.fill(0);
+        const char * name = phase == graph_phase::prefill ? "prefill" : "decode";
+        char prefix[64]{};
+        const int length = std::snprintf(prefix, sizeof(prefix), "phase=%s|tokens=%u\n", name, tokens);
+        if (length < 0 || static_cast<size_t>(length) >= sizeof(prefix)) {
+            failed = true;
+            return;
+        }
+        append(prefix, static_cast<size_t>(length));
+    }
+
+    bool record(const ggml_tensor * tensor) {
+        char line[512]{};
+        size_t name_length = 0;
+        while (name_length < GGML_MAX_NAME && tensor->name[name_length] != '\0') {
+            ++name_length;
+        }
+        const char * op_name = ggml_op_name(tensor->op);
+        const char * type_name = ggml_type_name(tensor->type);
+        if (name_length == GGML_MAX_NAME || op_name == nullptr || type_name == nullptr) {
+            failed = true;
+            return false;
+        }
+        const int rank = ggml_n_dims(tensor);
+        const int length = std::snprintf(
+            line,
+            sizeof(line),
+            "%u|%.*s|%s|%s|%d|%lld,%lld,%lld,%lld|%zu,%zu,%zu,%zu\n",
+            ordinal,
+            static_cast<int>(name_length),
+            tensor->name,
+            op_name,
+            type_name,
+            rank,
+            static_cast<long long>(tensor->ne[0]),
+            static_cast<long long>(tensor->ne[1]),
+            static_cast<long long>(tensor->ne[2]),
+            static_cast<long long>(tensor->ne[3]),
+            tensor->nb[0],
+            tensor->nb[1],
+            tensor->nb[2],
+            tensor->nb[3]);
+        ++ordinal;
+        if (length < 0 || static_cast<size_t>(length) >= sizeof(line)) {
+            failed = true;
+            return false;
+        }
+        return append(line, static_cast<size_t>(length));
+    }
+
+    static bool exact_name(const ggml_tensor * tensor, const char * expected) {
+        return std::strncmp(tensor->name, expected, GGML_MAX_NAME) == 0;
+    }
+
+    static observation_target target_identity(const ggml_tensor * tensor) {
+        if (exact_name(tensor, "Qcur-0") && tensor->op == GGML_OP_ROPE) {
+            return observation_target::query;
+        }
+        if (exact_name(tensor, "Kcur-0") && tensor->op == GGML_OP_ROPE) {
+            return observation_target::key;
+        }
+        if (exact_name(tensor, "Vcur-0") && tensor->op == GGML_OP_RESHAPE) {
+            return observation_target::value;
+        }
+        if (exact_name(tensor, "result_norm") && tensor->op == GGML_OP_MUL) {
+            return observation_target::final_norm;
+        }
+        return observation_target::none;
+    }
+
+    observation_target select(const ggml_tensor * tensor, uint32_t current_ordinal) {
+        const observation_target target_value = target_identity(tensor);
+        if (g_instrumentation_fault.load(std::memory_order_relaxed) == 1 &&
+            target_value == observation_target::query) {
+            return observation_target::none;
+        }
+        const uint32_t expected_ordinal = target_value == observation_target::query     ? 5
+                                          : target_value == observation_target::value ? 7
+                                          : target_value == observation_target::key   ? 10
+                                          : target_value == observation_target::final_norm
+                                              ? 40
+                                              : current_ordinal;
+        const uint32_t bit = static_cast<uint32_t>(target_value);
+        if (target_value != observation_target::none &&
+            (current_ordinal != expected_ordinal || (selected & bit) != 0)) {
+            failed = true;
+        } else {
+            selected |= bit;
+        }
+        return target_value;
+    }
+
+    bool capture(const ggml_tensor * tensor, observation_target target_value) {
+        const uint32_t bit = static_cast<uint32_t>(target_value);
+        if (target_value == observation_target::none || (selected & bit) == 0 ||
+            (observed & bit) != 0 || failed || tensor->type != GGML_TYPE_F32) {
+            failed = true;
+            return false;
+        }
+        const size_t byte_count = ggml_nbytes(tensor);
+        if (byte_count == 0 || byte_count > tensor_bytes.size()) {
+            failed = true;
+            return false;
+        }
+        ggml_backend_tensor_get(tensor, tensor_bytes.data(), 0, byte_count);
+
+        uint32_t dimensions = 0;
+        uint32_t heads = 0;
+        float * destination = nullptr;
+        if (target_value == observation_target::query) {
+            dimensions = 2;
+            heads = 2;
+            destination = output.query;
+        } else if (target_value == observation_target::key ||
+                   target_value == observation_target::value) {
+            dimensions = 2;
+            heads = 1;
+            destination = target_value == observation_target::key ? output.key : output.value;
+        } else {
+            dimensions = 4;
+            heads = 1;
+            destination = output.final_norm;
+        }
+        const uint32_t positions = target_value == observation_target::final_norm ? 1 : token_count;
+        const size_t expected_nb_1 = static_cast<size_t>(dimensions) * sizeof(float);
+        const size_t expected_nb_2 = expected_nb_1 * heads;
+        const size_t expected_nb_3 = expected_nb_2 * positions;
+        if (tensor->ne[0] != dimensions || tensor->ne[1] != heads || tensor->ne[2] != positions ||
+            tensor->ne[3] != 1 || tensor->nb[0] != sizeof(float) ||
+            tensor->nb[1] != expected_nb_1 || tensor->nb[2] != expected_nb_2 ||
+            tensor->nb[3] != expected_nb_3) {
+            failed = true;
+            return false;
+        }
+        const uint32_t position = positions - 1;
+        for (uint32_t head = 0; head < heads; ++head) {
+            for (uint32_t dimension = 0; dimension < dimensions; ++dimension) {
+                const size_t offset = static_cast<size_t>(dimension) * tensor->nb[0] +
+                                      static_cast<size_t>(head) * tensor->nb[1] +
+                                      static_cast<size_t>(position) * tensor->nb[2];
+                if (offset > byte_count || sizeof(float) > byte_count - offset) {
+                    failed = true;
+                    return false;
+                }
+                std::memcpy(
+                    &destination[static_cast<size_t>(head) * dimensions + dimension],
+                    tensor_bytes.data() + offset,
+                    sizeof(float));
+            }
+        }
+        observed |= bit;
+        return true;
+    }
+
+    bool finish() {
+        constexpr uint32_t all_observations = 15;
+        if (failed || selected != all_observations || observed != all_observations ||
+            signature_length == 0) {
+            return false;
+        }
+        uint8_t * destination = phase == graph_phase::prefill ? output.prefill_signature
+                                                              : output.decode_signature;
+        uint32_t & length = phase == graph_phase::prefill ? output.prefill_signature_length
+                                                          : output.decode_signature_length;
+        if (length != 0 &&
+            (length != signature_length || std::memcmp(destination, signature.data(), length) != 0)) {
+            return false;
+        }
+        std::memcpy(destination, signature.data(), signature_length);
+        length = static_cast<uint32_t>(signature_length);
+        if (g_instrumentation_fault.load(std::memory_order_relaxed) == 2 &&
+            phase == graph_phase::prefill) {
+            destination[0] ^= 1U;
+        }
+        output.phase_mask |= static_cast<uint32_t>(phase);
+        output.observation_mask = observed;
+        return true;
+    }
+};
+
+bool instrumented_callback(ggml_tensor * tensor, bool ask, void * user_data) {
+    auto * state = static_cast<instrumentation_state *>(user_data);
+    if (state == nullptr || tensor == nullptr) {
+        return false;
+    }
+    if (ask) {
+        const uint32_t current_ordinal = state->ordinal;
+        state->record(tensor);
+        const observation_target target = state->select(tensor, current_ordinal);
+        return target != observation_target::none || state->failed;
+    }
+    const observation_target target = state->target_identity(tensor);
+    return state->capture(tensor, target);
+}
 
 bool valid_input(const inferspec_llama_input & input) {
     if (input.prompt_length == 0 || input.prompt_length > kContext ||
@@ -180,7 +424,9 @@ llama_model_params model_parameters(
 
 llama_context_params context_parameters(
     const inferspec_llama_input & input,
-    inferspec_llama_submitted_evidence & evidence) {
+    inferspec_llama_submitted_evidence & evidence,
+    ggml_backend_sched_eval_callback callback,
+    void * callback_user_data) {
     llama_context_params params = llama_context_default_params();
     params.n_ctx = kContext;
     params.n_batch = input.prompt_length;
@@ -203,8 +449,8 @@ llama_context_params context_parameters(
     params.yarn_beta_slow = 0.0f;
     params.yarn_orig_ctx = kContext;
     params.defrag_thold = 0.0f;
-    params.cb_eval = nullptr;
-    params.cb_eval_user_data = nullptr;
+    params.cb_eval = callback;
+    params.cb_eval_user_data = callback_user_data;
     params.type_k = GGML_TYPE_F32;
     params.type_v = GGML_TYPE_F32;
     params.abort_callback = nullptr;
@@ -345,7 +591,8 @@ int32_t greedy_token(const std::array<float, kVocabulary> & logits) {
 int32_t stock_run(
     FILE * file,
     const inferspec_llama_input & input,
-    inferspec_llama_output & output) {
+    inferspec_llama_output & output,
+    instrumentation_state * instrumentation) {
     std::memset(&output, 0, sizeof(output));
     output.abi_version = kAbiVersion;
     if (!valid_input(input)) {
@@ -365,7 +612,11 @@ int32_t stock_run(
         return INFERSPEC_LLAMA_MODEL_FAILURE;
     }
 
-    llama_context_params context_params = context_parameters(input, output.submitted);
+    llama_context_params context_params = context_parameters(
+        input,
+        output.submitted,
+        instrumentation == nullptr ? nullptr : instrumented_callback,
+        instrumentation);
     context_ptr context(llama_init_from_model(model.get(), context_params));
     if (!context || !capture_effective(context.get(), output.effective)) {
         return INFERSPEC_LLAMA_CONTEXT_FAILURE;
@@ -375,7 +626,11 @@ int32_t stock_run(
         return INFERSPEC_LLAMA_CONTEXT_FAILURE;
     }
 
-    if (!decode(context.get(), input.tokens, input.prompt_length, 0)) {
+    if (instrumentation != nullptr) {
+        instrumentation->begin(graph_phase::prefill, input.prompt_length);
+    }
+    if (!decode(context.get(), input.tokens, input.prompt_length, 0) ||
+        (instrumentation != nullptr && !instrumentation->finish())) {
         return INFERSPEC_LLAMA_DECODE_FAILURE;
     }
     std::array<float, kVocabulary> logits{};
@@ -395,7 +650,11 @@ int32_t stock_run(
         }
         output.tokens[output.token_count++] = token;
         if (emission + 1 < input.new_tokens) {
-            if (!decode(context.get(), &token, 1, output.committed_positions)) {
+            if (instrumentation != nullptr) {
+                instrumentation->begin(graph_phase::decode, 1);
+            }
+            if (!decode(context.get(), &token, 1, output.committed_positions) ||
+                (instrumentation != nullptr && !instrumentation->finish())) {
                 return INFERSPEC_LLAMA_DECODE_FAILURE;
             }
             ++output.committed_positions;
@@ -419,7 +678,24 @@ extern "C" int32_t inferspec_llama_stock_run(
         if (input == nullptr || output == nullptr) {
             return INFERSPEC_LLAMA_INVALID_ARGUMENT;
         }
-        return stock_run(file.get(), *input, *output);
+        return stock_run(file.get(), *input, *output, nullptr);
+    } catch (...) {
+        return INFERSPEC_LLAMA_EXCEPTION;
+    }
+}
+
+extern "C" int32_t inferspec_llama_instrumented_run(
+    intptr_t owned_native_handle,
+    const inferspec_llama_input * input,
+    inferspec_llama_instrumented_output * output) {
+    try {
+        owned_file file(owned_native_handle);
+        if (input == nullptr || output == nullptr) {
+            return INFERSPEC_LLAMA_INVALID_ARGUMENT;
+        }
+        std::memset(output, 0, sizeof(*output));
+        instrumentation_state instrumentation(*output);
+        return stock_run(file.get(), *input, output->execution, &instrumentation);
     } catch (...) {
         return INFERSPEC_LLAMA_EXCEPTION;
     }
@@ -435,4 +711,8 @@ extern "C" int32_t inferspec_llama_force_exception(void) {
     } catch (...) {
         return INFERSPEC_LLAMA_EXCEPTION;
     }
+}
+
+extern "C" void inferspec_llama_set_instrumentation_fault(uint32_t fault) {
+    g_instrumentation_fault.store(fault, std::memory_order_relaxed);
 }

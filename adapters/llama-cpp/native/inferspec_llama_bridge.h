@@ -116,14 +116,37 @@ struct inferspec_llama_output {
     struct inferspec_llama_effective_evidence effective;
 };
 
+#define INFERSPEC_LLAMA_SIGNATURE_BYTES 4096
+
+struct inferspec_llama_instrumented_output {
+    struct inferspec_llama_output execution;
+    float query[4];
+    float key[2];
+    float value[2];
+    float final_norm[4];
+    uint32_t observation_mask;
+    uint32_t phase_mask;
+    uint32_t prefill_signature_length;
+    uint32_t decode_signature_length;
+    uint8_t prefill_signature[INFERSPEC_LLAMA_SIGNATURE_BYTES];
+    uint8_t decode_signature[INFERSPEC_LLAMA_SIGNATURE_BYTES];
+};
+
 int32_t inferspec_llama_stock_run(
     intptr_t owned_native_handle,
     const struct inferspec_llama_input * input,
     struct inferspec_llama_output * output);
 
+int32_t inferspec_llama_instrumented_run(
+    intptr_t owned_native_handle,
+    const struct inferspec_llama_input * input,
+    struct inferspec_llama_instrumented_output * output);
+
 uint64_t inferspec_llama_model_load_count(void);
 
 int32_t inferspec_llama_force_exception(void);
+
+void inferspec_llama_set_instrumentation_fault(uint32_t fault);
 
 #ifdef __cplusplus
 }

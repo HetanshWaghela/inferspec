@@ -16,17 +16,61 @@ use inferspec_schema::canonical_json;
 use inferspec_schema::{BlobDigest, CaseSpec, ModelSpec, ScenarioSpec};
 use thiserror::Error;
 
-use crate::native::{StockError, StockRun, stock_execute_in};
-use crate::{STOCK_ADAPTER_ID, STOCK_EVALUATOR_ID, stock_capabilities};
+use crate::native::{
+    InstrumentedRun, StockError, StockRun, instrumented_execute_in, stock_execute_in,
+};
+use crate::{
+    INSTRUMENTED_ADAPTER_ID, INSTRUMENTED_EVALUATOR_ID, STOCK_ADAPTER_ID, STOCK_EVALUATOR_ID,
+    instrumented_capabilities, stock_capabilities,
+};
 
 const FRAME_LIMIT: u32 = 64 * 1024;
 const CONTROL_MEMBER_LIMIT: u64 = 64 * 1024;
 const SAFETENSORS_LIMIT: u64 = 1024 * 1024;
 
+#[derive(Debug, Clone, Copy)]
+enum ExecutionMode {
+    Stock,
+    Instrumented,
+}
+
+impl ExecutionMode {
+    const fn adapter_id(self) -> &'static str {
+        match self {
+            Self::Stock => STOCK_ADAPTER_ID,
+            Self::Instrumented => INSTRUMENTED_ADAPTER_ID,
+        }
+    }
+
+    const fn evaluator_id(self) -> &'static str {
+        match self {
+            Self::Stock => STOCK_EVALUATOR_ID,
+            Self::Instrumented => INSTRUMENTED_EVALUATOR_ID,
+        }
+    }
+
+    fn capabilities(self) -> inferspec_protocol::CapabilityPredicate {
+        match self {
+            Self::Stock => stock_capabilities(),
+            Self::Instrumented => instrumented_capabilities(),
+        }
+    }
+}
+
 /// Serves the stock llama.cpp protocol over standard input and output.
 #[must_use]
 pub fn serve_stock_stdio() -> ExitCode {
-    if serve().is_ok() {
+    serve_stdio(ExecutionMode::Stock)
+}
+
+/// Serves the instrumented llama.cpp protocol over standard input and output.
+#[must_use]
+pub fn serve_instrumented_stdio() -> ExitCode {
+    serve_stdio(ExecutionMode::Instrumented)
+}
+
+fn serve_stdio(mode: ExecutionMode) -> ExitCode {
+    if serve(mode).is_ok() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -49,7 +93,7 @@ enum AdapterFailure {
     Output,
 }
 
-fn serve() -> Result<(), AdapterFailure> {
+fn serve(mode: ExecutionMode) -> Result<(), AdapterFailure> {
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut input = BufReader::new(stdin.lock());
@@ -73,11 +117,10 @@ fn serve() -> Result<(), AdapterFailure> {
                 &mut output,
                 &ServerMessage::handshake(
                     request_id,
-                    ImplementationId::new(STOCK_ADAPTER_ID)
-                        .expect("frozen stock adapter ID is valid"),
-                    ImplementationId::new(STOCK_EVALUATOR_ID)
-                        .expect("frozen stock evaluator ID is valid"),
-                    stock_capabilities(),
+                    ImplementationId::new(mode.adapter_id()).expect("frozen adapter ID is valid"),
+                    ImplementationId::new(mode.evaluator_id())
+                        .expect("frozen evaluator ID is valid"),
+                    mode.capabilities(),
                 ),
             )?,
             ClientMessage::Execute {
@@ -85,7 +128,7 @@ fn serve() -> Result<(), AdapterFailure> {
                 fixture_path,
                 blob_directory,
                 ..
-            } => match prepare_execution(&request_id, &fixture_path, &blob_directory) {
+            } => match prepare_execution(mode, &request_id, &fixture_path, &blob_directory) {
                 Ok(events) => {
                     for event in events {
                         write_server(&mut output, &event)?;
@@ -139,6 +182,7 @@ fn write_server(output: &mut impl Write, message: &ServerMessage) -> Result<(), 
 }
 
 fn prepare_execution(
+    mode: ExecutionMode,
     request_id: &RequestId,
     fixture_path: &PortablePath,
     blob_directory: &PortablePath,
@@ -166,9 +210,18 @@ fn prepare_execution(
         .ok_or(AdapterFailure::InvalidFixture)?;
     let source = read_exact_member(&fixture, SOURCE_WEIGHTS_BIN, source_length)?;
     let safetensors = read_bounded_member(&fixture, MODEL_SAFETENSORS, SAFETENSORS_LIMIT)?;
-    let run = stock_execute_in(&blob_path, &model, &source, &safetensors, &scenario)
-        .map_err(map_stock_error)?;
-    encode_run(request_id, blob_directory, &blob_path, &run)
+    match mode {
+        ExecutionMode::Stock => {
+            let run = stock_execute_in(&blob_path, &model, &source, &safetensors, &scenario)
+                .map_err(map_stock_error)?;
+            encode_stock_run(request_id, blob_directory, &blob_path, &run)
+        }
+        ExecutionMode::Instrumented => {
+            let run = instrumented_execute_in(&blob_path, &model, &source, &safetensors, &scenario)
+                .map_err(map_stock_error)?;
+            encode_instrumented_run(request_id, blob_directory, &blob_path, &run)
+        }
+    }
 }
 
 fn map_stock_error(error: StockError) -> AdapterFailure {
@@ -235,7 +288,7 @@ fn checked_member(
     Ok(path)
 }
 
-fn encode_run(
+fn encode_stock_run(
     request_id: &RequestId,
     blob_directory: &PortablePath,
     blob_path: &Path,
@@ -285,6 +338,71 @@ fn encode_run(
             None,
         ),
     ])
+}
+
+fn encode_instrumented_run(
+    request_id: &RequestId,
+    blob_directory: &PortablePath,
+    blob_path: &Path,
+    run: &InstrumentedRun,
+) -> Result<Vec<ServerMessage>, AdapterFailure> {
+    let position = run
+        .committed_positions()
+        .checked_sub(1)
+        .ok_or(AdapterFailure::Output)?;
+    let mut events = Vec::with_capacity(6);
+    for (sequence, logical_point, values, shape) in [
+        (0, "block[0].q_post_rope", run.query(), &[2, 2][..]),
+        (1, "block[0].k_post_rope", run.key(), &[1, 2][..]),
+        (2, "block[0].v", run.value(), &[1, 2][..]),
+        (3, "final_norm_out", run.final_norm(), &[4][..]),
+        (4, "logits", run.logits(), &[3][..]),
+    ] {
+        let blob = store_f32_observation(blob_directory, blob_path, values, shape)?;
+        events.push(ServerMessage::observation(
+            request_id.clone(),
+            sequence,
+            logical_point,
+            position,
+            blob,
+        ));
+    }
+    let token_bytes = run
+        .token_ids()
+        .iter()
+        .flat_map(|token| token.to_le_bytes())
+        .collect::<Vec<_>>();
+    let token_count = u32::try_from(run.token_ids().len()).map_err(|_| AdapterFailure::Output)?;
+    let token_blob = store_blob(
+        blob_directory,
+        blob_path,
+        &token_bytes,
+        DType::U32,
+        &[token_count],
+    )?;
+    events.push(ServerMessage::complete(
+        request_id.clone(),
+        5,
+        token_blob,
+        run.committed_positions(),
+        None,
+    ));
+    Ok(events)
+}
+
+fn store_f32_observation(
+    blob_directory: &PortablePath,
+    blob_path: &Path,
+    values: &[f32],
+    shape: &[u32],
+) -> Result<BlobRef, AdapterFailure> {
+    let bytes = values
+        .iter()
+        .copied()
+        .map(f64::from)
+        .flat_map(|value| value.to_bits().to_le_bytes())
+        .collect::<Vec<_>>();
+    store_blob(blob_directory, blob_path, &bytes, DType::F64, shape)
 }
 
 fn confined_existing_directory(path: &PortablePath) -> Result<PathBuf, AdapterFailure> {

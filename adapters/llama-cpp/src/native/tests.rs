@@ -9,12 +9,23 @@ use tempfile::TempDir;
 
 use super::{
     BridgeStatus, StockError, bridge_forced_exception_status, bridge_null_argument_statuses,
-    model_load_count, stock_execute_in,
+    instrumented_execute_in, inverse_rope_coordinates, model_load_count, set_instrumentation_fault,
+    stock_execute_in,
 };
+
+struct ResetInstrumentationFault;
+
+impl Drop for ResetInstrumentationFault {
+    fn drop(&mut self) {
+        set_instrumentation_fault(0);
+    }
+}
 
 fn native_test_guard() -> MutexGuard<'static, ()> {
     static NATIVE_TEST_LOCK: Mutex<()> = Mutex::new(());
-    NATIVE_TEST_LOCK.lock().unwrap()
+    NATIVE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn model(tied_embeddings: bool) -> ModelSpec {
@@ -101,6 +112,14 @@ fn execute(tied: bool, zero: bool, scenario: &ScenarioSpec) -> super::StockRun {
     let safetensors = safetensors(&model, &source);
     let directory = TempDir::new().unwrap();
     stock_execute_in(directory.path(), &model, &source, &safetensors, scenario).unwrap()
+}
+
+fn execute_instrumented(tied: bool, zero: bool, scenario: &ScenarioSpec) -> super::InstrumentedRun {
+    let model = model(tied);
+    let source = source(&model, zero);
+    let safetensors = safetensors(&model, &source);
+    let directory = TempDir::new().unwrap();
+    instrumented_execute_in(directory.path(), &model, &source, &safetensors, scenario).unwrap()
 }
 
 fn directory_is_empty(directory: &TempDir) -> bool {
@@ -284,4 +303,95 @@ fn cxx_exceptions_are_contained_at_the_c_abi() {
         bridge_null_argument_statuses(),
         [BridgeStatus::INVALID_ARGUMENT; 2]
     );
+}
+
+#[test]
+fn instrumented_callback_is_separate_exact_and_canonically_shaped() {
+    let _guard = native_test_guard();
+    let scenario = ScenarioSpec::decode(vec![0], NonZeroU32::new(2).unwrap()).unwrap();
+    let stock = execute(false, false, &scenario);
+    let instrumented = execute_instrumented(false, false, &scenario);
+
+    assert_eq!(instrumented.logits, stock.logits);
+    assert_eq!(instrumented.token_ids, stock.token_ids);
+    assert_eq!(instrumented.committed_positions, stock.committed_positions);
+    assert_eq!(instrumented.observations.query.len(), 4);
+    assert_eq!(instrumented.observations.key.len(), 2);
+    assert_eq!(instrumented.observations.value.len(), 2);
+    assert_eq!(instrumented.observations.final_norm.len(), 4);
+    assert!(instrumented.signatures.prefill.is_some());
+    assert!(instrumented.signatures.decode.is_some());
+    assert_ne!(
+        instrumented.signatures.prefill,
+        instrumented.signatures.decode
+    );
+}
+
+#[test]
+fn pinned_graph_signatures_cover_every_admitted_prefill_width() {
+    let _guard = native_test_guard();
+    for tokens in [vec![0], vec![0, 1], vec![0, 1, 2], vec![0, 1, 2, 0]] {
+        let run = execute_instrumented(false, false, &ScenarioSpec::prefill(tokens).unwrap());
+        assert!(run.signatures.prefill.is_some());
+        assert!(run.signatures.decode.is_none());
+    }
+}
+
+#[test]
+fn repeated_cached_decode_graphs_are_identical_and_instrumentation_is_bit_exact() {
+    let _guard = native_test_guard();
+    for scenario in [
+        ScenarioSpec::decode(vec![0], NonZeroU32::new(1).unwrap()).unwrap(),
+        ScenarioSpec::decode(vec![0], NonZeroU32::new(4).unwrap()).unwrap(),
+        ScenarioSpec::decode(vec![0, 1], NonZeroU32::new(2).unwrap()).unwrap(),
+    ] {
+        let stock = execute(true, false, &scenario);
+        let first = execute_instrumented(true, false, &scenario);
+        let second = execute_instrumented(true, false, &scenario);
+        assert_eq!(first, second);
+        assert_eq!(first.logits, stock.logits);
+        assert_eq!(first.token_ids, stock.token_ids);
+        assert_eq!(first.committed_positions, stock.committed_positions);
+    }
+}
+
+#[test]
+fn adjacent_rope_coordinates_inverse_permute_per_head_without_gqa_mixing() {
+    let adjacent = [
+        0.0, 3.0, 1.0, 4.0, 2.0, 5.0, 10.0, 13.0, 11.0, 14.0, 12.0, 15.0,
+    ];
+    assert_eq!(
+        inverse_rope_coordinates(&adjacent, 2, 6).unwrap(),
+        [
+            0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0
+        ]
+    );
+    assert_eq!(
+        inverse_rope_coordinates(&adjacent[..6], 1, 6).unwrap(),
+        [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
+    );
+    assert_eq!(
+        inverse_rope_coordinates(&adjacent[..5], 1, 5),
+        Err(StockError::Native)
+    );
+}
+
+#[test]
+fn missing_callback_capture_and_changed_graph_signature_fail_closed_and_clean_up() {
+    let _guard = native_test_guard();
+    let model = model(false);
+    let source = source(&model, false);
+    let safetensors = safetensors(&model, &source);
+    let scenario = ScenarioSpec::prefill(vec![0]).unwrap();
+    for fault in [1, 2] {
+        let directory = TempDir::new().unwrap();
+        let reset = ResetInstrumentationFault;
+        set_instrumentation_fault(fault);
+        assert_eq!(
+            instrumented_execute_in(directory.path(), &model, &source, &safetensors, &scenario,),
+            Err(StockError::Native)
+        );
+        drop(reset);
+        assert!(directory_is_empty(&directory));
+    }
 }

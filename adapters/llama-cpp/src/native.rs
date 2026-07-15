@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 
-use inferspec_schema::{CaseSpec, ModelSpec, ScenarioSpec};
+use inferspec_schema::{BlobDigest, CaseSpec, ModelSpec, ScenarioSpec};
 use tempfile::Builder;
 use thiserror::Error;
 
@@ -10,6 +10,15 @@ use crate::gguf::{GgufError, derive_verified_artifact};
 
 const BRIDGE_ABI_VERSION: u32 = 1;
 const MAXIMUM_TOKENS: usize = 5;
+const SIGNATURE_BYTES: usize = 4 * 1024;
+const PREFILL_GRAPH_SIGNATURES: [&str; 4] = [
+    "f38b41cb0b13d77dce738ca99e6210a2125b39878b275b24673e9f944642ba4e",
+    "ab80cfb87c3cc6a457191f2aafb774024b1f97e8222446553669c3903e9a036c",
+    "9877cbea12f1a843814c47c601d194a15e09e562594e5246dcc6b0ccd9e350e8",
+    "57a1d9cc714cacc3a98a7f65ffcf00f7d51367fbdd1ff42dbc1f324c8901f8c1",
+];
+const DECODE_GRAPH_SIGNATURE: &str =
+    "7b34d7ab8d9ef8acd55d1f37db23be233284f05423a57e691640377d0e6c913f";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub(crate) enum StockError {
@@ -45,6 +54,60 @@ pub(crate) struct StockRun {
     token_ids: Vec<u32>,
     committed_positions: u32,
     evidence: RuntimeEvidence,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct InstrumentedRun {
+    logits: Vec<f32>,
+    token_ids: Vec<u32>,
+    committed_positions: u32,
+    evidence: RuntimeEvidence,
+    observations: InstrumentedObservations,
+    signatures: GraphSignatures,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct InstrumentedObservations {
+    query: Vec<f32>,
+    key: Vec<f32>,
+    value: Vec<f32>,
+    final_norm: Vec<f32>,
+}
+
+impl InstrumentedRun {
+    pub(crate) fn logits(&self) -> &[f32] {
+        &self.logits
+    }
+
+    pub(crate) fn token_ids(&self) -> &[u32] {
+        &self.token_ids
+    }
+
+    pub(crate) const fn committed_positions(&self) -> u32 {
+        self.committed_positions
+    }
+
+    pub(crate) fn query(&self) -> &[f32] {
+        &self.observations.query
+    }
+
+    pub(crate) fn key(&self) -> &[f32] {
+        &self.observations.key
+    }
+
+    pub(crate) fn value(&self) -> &[f32] {
+        &self.observations.value
+    }
+
+    pub(crate) fn final_norm(&self) -> &[f32] {
+        &self.observations.final_norm
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct GraphSignatures {
+    prefill: Option<BlobDigest>,
+    decode: Option<BlobDigest>,
 }
 
 impl StockRun {
@@ -194,6 +257,46 @@ pub(crate) fn stock_execute_in(
     decode_output(output, &input)
 }
 
+pub(crate) fn instrumented_execute_in(
+    directory: &Path,
+    model: &ModelSpec,
+    source: &[u8],
+    safetensors: &[u8],
+    scenario: &ScenarioSpec,
+) -> Result<InstrumentedRun, StockError> {
+    let case =
+        CaseSpec::new(model.clone(), scenario.clone()).map_err(|_| StockError::Unsupported)?;
+    if !crate::stock_capabilities().supports_case(&case) {
+        return Err(StockError::Unsupported);
+    }
+    let artifact = derive_verified_artifact(model, source, safetensors).map_err(map_gguf_error)?;
+    let mut file = Builder::new()
+        .prefix(".inferspec-")
+        .suffix(".gguf")
+        .tempfile_in(directory)
+        .map_err(|_| StockError::Io)?;
+    file.write_all(artifact.bytes())
+        .and_then(|()| file.flush())
+        .and_then(|()| file.seek(SeekFrom::Start(0)).map(|_| ()))
+        .map_err(|_| StockError::Io)?;
+    let actual_length = file.as_file().metadata().map_err(|_| StockError::Io)?.len();
+    if actual_length
+        != u64::try_from(artifact.evidence().byte_length()).map_err(|_| StockError::Io)?
+    {
+        return Err(StockError::Io);
+    }
+
+    let input = bridge_input(model, scenario)?;
+    let duplicate = file.as_file().try_clone().map_err(|_| StockError::Io)?;
+    let native_handle = into_native_handle(duplicate);
+    let mut output = FfiInstrumentedOutput::default();
+    let status = ffi::instrumented_run(native_handle, &input, &mut output);
+    if status != BridgeStatus::OK {
+        return Err(StockError::Native);
+    }
+    decode_instrumented_output(output, &input)
+}
+
 fn map_gguf_error(error: GgufError) -> StockError {
     match error {
         GgufError::Unsupported => StockError::Unsupported,
@@ -280,6 +383,121 @@ fn decode_output(output: FfiOutput, input: &FfiInput) -> Result<StockRun, StockE
     })
 }
 
+fn decode_instrumented_output(
+    output: FfiInstrumentedOutput,
+    input: &FfiInput,
+) -> Result<InstrumentedRun, StockError> {
+    let FfiInstrumentedOutput {
+        execution,
+        query,
+        key,
+        value,
+        final_norm,
+        observation_mask,
+        phase_mask,
+        prefill_signature_length,
+        decode_signature_length,
+        prefill_signature,
+        decode_signature,
+    } = output;
+    let run = decode_output(execution, input)?;
+    let expected_phase_mask = if input.new_tokens >= 2 { 3 } else { 1 };
+    if observation_mask != 15
+        || phase_mask != expected_phase_mask
+        || run.evidence.submitted.null_evaluation_callback
+        || run.evidence.submitted.null_evaluation_user_data
+        || [
+            query.as_slice(),
+            key.as_slice(),
+            value.as_slice(),
+            final_norm.as_slice(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|number| !number.is_finite())
+    {
+        return Err(StockError::Native);
+    }
+    let prefill_signature = signature_digest(&prefill_signature, prefill_signature_length)?;
+    let prompt_index = usize::try_from(input.prompt_length)
+        .map_err(|_| StockError::Native)?
+        .checked_sub(1)
+        .ok_or(StockError::Native)?;
+    let expected_prefill = PREFILL_GRAPH_SIGNATURES
+        .get(prompt_index)
+        .ok_or(StockError::Native)?
+        .parse::<BlobDigest>()
+        .map_err(|_| StockError::Native)?;
+    if prefill_signature != expected_prefill {
+        return Err(StockError::Native);
+    }
+    let decode_signature = if input.new_tokens >= 2 {
+        let actual = signature_digest(&decode_signature, decode_signature_length)?;
+        let expected = DECODE_GRAPH_SIGNATURE
+            .parse::<BlobDigest>()
+            .map_err(|_| StockError::Native)?;
+        Some(
+            (actual == expected)
+                .then_some(actual)
+                .ok_or(StockError::Native)?,
+        )
+    } else if decode_signature_length == 0 {
+        None
+    } else {
+        return Err(StockError::Native);
+    };
+    Ok(InstrumentedRun {
+        logits: run.logits,
+        token_ids: run.token_ids,
+        committed_positions: run.committed_positions,
+        evidence: run.evidence,
+        observations: InstrumentedObservations {
+            query: inverse_rope_coordinates(&query, 2, 2)?,
+            key: inverse_rope_coordinates(&key, 1, 2)?,
+            value: value.to_vec(),
+            final_norm: final_norm.to_vec(),
+        },
+        signatures: GraphSignatures {
+            prefill: Some(prefill_signature),
+            decode: decode_signature,
+        },
+    })
+}
+
+fn signature_digest(bytes: &[u8; SIGNATURE_BYTES], length: u32) -> Result<BlobDigest, StockError> {
+    let length = usize::try_from(length).map_err(|_| StockError::Native)?;
+    if length == 0 || length > bytes.len() {
+        return Err(StockError::Native);
+    }
+    Ok(BlobDigest::digest(&bytes[..length]))
+}
+
+fn inverse_rope_coordinates(
+    adjacent: &[f32],
+    heads: usize,
+    head_dimension: usize,
+) -> Result<Vec<f32>, StockError> {
+    if heads == 0 || head_dimension == 0 || !head_dimension.is_multiple_of(2) {
+        return Err(StockError::Native);
+    }
+    let expected = heads
+        .checked_mul(head_dimension)
+        .ok_or(StockError::Native)?;
+    if adjacent.len() != expected {
+        return Err(StockError::Native);
+    }
+    let half = head_dimension / 2;
+    let mut canonical = vec![0.0; expected];
+    for head in 0..heads {
+        let base = head * head_dimension;
+        for pair in 0..half {
+            canonical[base + pair] = adjacent[base + pair * 2];
+            canonical[base + half + pair] = adjacent[base + pair * 2 + 1];
+        }
+    }
+    Ok(canonical)
+}
+
 #[cfg(test)]
 fn model_load_count() -> u64 {
     ffi::model_load_count()
@@ -293,6 +511,11 @@ fn bridge_forced_exception_status() -> BridgeStatus {
 #[cfg(test)]
 fn bridge_null_argument_statuses() -> [BridgeStatus; 2] {
     [ffi::null_input(), ffi::null_output()]
+}
+
+#[cfg(test)]
+fn set_instrumentation_fault(fault: u32) {
+    ffi::set_instrumentation_fault(fault);
 }
 
 const fn truth(value: u32) -> bool {
@@ -540,6 +763,39 @@ struct FfiOutput {
     effective: FfiEffectiveEvidence,
 }
 
+#[repr(C)]
+struct FfiInstrumentedOutput {
+    execution: FfiOutput,
+    query: [f32; 4],
+    key: [f32; 2],
+    value: [f32; 2],
+    final_norm: [f32; 4],
+    observation_mask: u32,
+    phase_mask: u32,
+    prefill_signature_length: u32,
+    decode_signature_length: u32,
+    prefill_signature: [u8; SIGNATURE_BYTES],
+    decode_signature: [u8; SIGNATURE_BYTES],
+}
+
+impl Default for FfiInstrumentedOutput {
+    fn default() -> Self {
+        Self {
+            execution: FfiOutput::default(),
+            query: [0.0; 4],
+            key: [0.0; 2],
+            value: [0.0; 2],
+            final_norm: [0.0; 4],
+            observation_mask: 0,
+            phase_mask: 0,
+            prefill_signature_length: 0,
+            decode_signature_length: 0,
+            prefill_signature: [0; SIGNATURE_BYTES],
+            decode_signature: [0; SIGNATURE_BYTES],
+        }
+    }
+}
+
 #[cfg(unix)]
 fn into_native_handle(file: File) -> isize {
     use std::os::fd::IntoRawFd;
@@ -557,7 +813,7 @@ fn into_native_handle(file: File) -> isize {
     reason = "the audited C ABI is isolated behind these safe ownership wrappers"
 )]
 mod ffi {
-    use super::{BridgeStatus, FfiInput, FfiOutput};
+    use super::{BridgeStatus, FfiInput, FfiInstrumentedOutput, FfiOutput};
 
     unsafe extern "C" {
         fn inferspec_llama_stock_run(
@@ -565,10 +821,17 @@ mod ffi {
             input: *const FfiInput,
             output: *mut FfiOutput,
         ) -> i32;
+        fn inferspec_llama_instrumented_run(
+            owned_native_handle: isize,
+            input: *const FfiInput,
+            output: *mut FfiInstrumentedOutput,
+        ) -> i32;
         #[cfg(test)]
         fn inferspec_llama_model_load_count() -> u64;
         #[cfg(test)]
         fn inferspec_llama_force_exception() -> i32;
+        #[cfg(test)]
+        fn inferspec_llama_set_instrumentation_fault(fault: u32);
     }
 
     pub(super) fn stock_run(
@@ -577,6 +840,14 @@ mod ffi {
         output: &mut FfiOutput,
     ) -> BridgeStatus {
         BridgeStatus(unsafe { inferspec_llama_stock_run(native_handle, input, output) })
+    }
+
+    pub(super) fn instrumented_run(
+        native_handle: isize,
+        input: &FfiInput,
+        output: &mut FfiInstrumentedOutput,
+    ) -> BridgeStatus {
+        BridgeStatus(unsafe { inferspec_llama_instrumented_run(native_handle, input, output) })
     }
 
     #[cfg(test)]
@@ -606,6 +877,11 @@ mod ffi {
         BridgeStatus(unsafe {
             inferspec_llama_stock_run(-1, &raw const input, std::ptr::null_mut())
         })
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_instrumentation_fault(fault: u32) {
+        unsafe { inferspec_llama_set_instrumentation_fault(fault) }
     }
 }
 

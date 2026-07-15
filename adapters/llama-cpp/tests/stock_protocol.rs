@@ -9,7 +9,10 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use inferspec_fixture::{FixtureBundle, FixtureSources, FixtureStore};
-use inferspec_llama_cpp_adapter::{STOCK_ADAPTER_ID, STOCK_EVALUATOR_ID, stock_capabilities};
+use inferspec_llama_cpp_adapter::{
+    INSTRUMENTED_ADAPTER_ID, INSTRUMENTED_EVALUATOR_ID, STOCK_ADAPTER_ID, STOCK_EVALUATOR_ID,
+    instrumented_capabilities, stock_capabilities,
+};
 use inferspec_normalize::{
     NormalizedRun, Normalizer, ObservationAvailability, ObservationCoverage, ObservationFamily,
     StateDigestAvailability,
@@ -240,6 +243,83 @@ fn invalid_sequence_version_and_confined_path_fail_as_typed_requests() {
     ));
 }
 
+#[test]
+fn instrumented_protocol_is_separate_and_emits_only_approved_final_position_families() {
+    let claimed = instrumented_capabilities();
+    assert_eq!(claimed.observations().len(), 5);
+    for point in [
+        ObservablePoint::AttentionQuery,
+        ObservablePoint::AttentionKey,
+        ObservablePoint::AttentionValue,
+        ObservablePoint::FinalNormOutput,
+        ObservablePoint::FinalLogits,
+    ] {
+        let claim = claimed
+            .observations()
+            .iter()
+            .find(|claim| claim.point() == point)
+            .unwrap();
+        assert_eq!(
+            claim.position_coverage(),
+            PositionCoverage::FinalEvaluatedPosition
+        );
+    }
+    assert!(claimed.state_observations().is_empty());
+
+    let fixture = fixture(
+        model(false, 0.5),
+        ScenarioSpec::decode(vec![0], NonZeroU32::new(2).unwrap()).unwrap(),
+        FixtureMutation::None,
+    );
+    let transport = run_with_program(&fixture, &instrumented_program()).unwrap();
+    match transport.handshake() {
+        ServerMessage::Handshake {
+            adapter_id,
+            evaluator_id,
+            capabilities,
+            ..
+        } => {
+            assert_eq!(adapter_id.as_str(), INSTRUMENTED_ADAPTER_ID);
+            assert_eq!(evaluator_id.as_str(), INSTRUMENTED_EVALUATOR_ID);
+            assert_eq!(capabilities, &claimed);
+        }
+        other => panic!("expected handshake, got {other:?}"),
+    }
+
+    let instrumented = normalize_with_program(&fixture, &instrumented_program()).unwrap();
+    let stock = normalize(&fixture).unwrap();
+    assert_eq!(
+        instrumented.committed_positions(),
+        stock.committed_positions()
+    );
+    assert_eq!(instrumented.token_ids(), stock.token_ids());
+    assert_eq!(final_logits(&instrumented), final_logits(&stock));
+    let actual = instrumented
+        .observations()
+        .map(|observation| {
+            (
+                observation.logical_point().family(),
+                observation.canonical_shape().to_vec(),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(
+        actual,
+        BTreeMap::from([
+            (ObservationFamily::AttentionQuery, vec![2, 2]),
+            (ObservationFamily::AttentionKey, vec![1, 2]),
+            (ObservationFamily::AttentionValue, vec![1, 2]),
+            (ObservationFamily::FinalNormOutput, vec![4]),
+            (ObservationFamily::FinalLogits, vec![3]),
+        ])
+    );
+    assert!(
+        instrumented
+            .observations()
+            .all(|observation| values_are_exact_f32_widenings(observation.values()))
+    );
+}
+
 fn model(tied_embeddings: bool, rms_norm_epsilon: f64) -> ModelSpec {
     ModelSpec::dense_llama_gqa_v0(DenseLlamaGqaV0Input {
         vocab_size: 3,
@@ -393,6 +473,15 @@ fn program() -> AdapterProgram {
     .with_cpu_thread_count(NonZeroUsize::new(1).unwrap())
 }
 
+fn instrumented_program() -> AdapterProgram {
+    AdapterProgram::new(
+        PathBuf::from(env!("CARGO_BIN_EXE_inferspec-llama-cpp-instrumented")),
+        std::iter::empty::<&str>(),
+    )
+    .unwrap()
+    .with_cpu_thread_count(NonZeroUsize::new(1).unwrap())
+}
+
 fn invoke_protocol(messages: &[ClientMessage]) -> Vec<ServerMessage> {
     let working = tempfile::tempdir().unwrap();
     let mut input = Vec::new();
@@ -420,11 +509,25 @@ fn invoke_protocol(messages: &[ClientMessage]) -> Vec<ServerMessage> {
 }
 
 fn run(fixture: &TestFixture) -> Result<inferspec_runner::RunSuccess, RunFailure> {
-    llama_cpp_b9986_tiny_v0().execute(&program(), &fixture.bundle)
+    run_with_program(fixture, &program())
+}
+
+fn run_with_program(
+    fixture: &TestFixture,
+    program: &AdapterProgram,
+) -> Result<inferspec_runner::RunSuccess, RunFailure> {
+    llama_cpp_b9986_tiny_v0().execute(program, &fixture.bundle)
 }
 
 fn normalize(fixture: &TestFixture) -> Result<NormalizedRun, Box<dyn std::error::Error>> {
-    let transport = run(fixture)?;
+    normalize_with_program(fixture, &program())
+}
+
+fn normalize_with_program(
+    fixture: &TestFixture,
+    program: &AdapterProgram,
+) -> Result<NormalizedRun, Box<dyn std::error::Error>> {
+    let transport = run_with_program(fixture, program)?;
     let profile = ComparisonProfile::load_committed()?;
     let normalizer = Normalizer::new(
         &fixture.bundle,
@@ -484,4 +587,15 @@ fn final_logits(run: &NormalizedRun) -> Vec<u64> {
         .iter()
         .map(|value| value.to_bits())
         .collect()
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the assertion proves every protocol f64 is an exact widening of finite f32"
+)]
+fn values_are_exact_f32_widenings(values: &[f64]) -> bool {
+    values.iter().all(|value| {
+        let narrowed = *value as f32;
+        value.is_finite() && f64::from(narrowed).to_bits() == value.to_bits()
+    })
 }
