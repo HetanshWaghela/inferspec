@@ -1,0 +1,178 @@
+# llama.cpp b9986 UBSan review
+
+- **Status:** `PAUSE` approved
+- **Task:** `A3-LLAMA-10`
+- **Source under test:** unmodified llama.cpp `b9986` at
+  `91c631b21d6e5d09e9c6659efdf6baeef5a44ddb`
+- **Finding location:** `ggml/src/ggml.c:7160`, function `incr_ptr_aligned`
+- **Decision owner:** InferSpec architect
+- **Decision date:** 2026-07-15
+
+## Outcome
+
+The ordinary Linux proof suite, network-disconnected offline suite, and complete ASan suite pass.
+The halt-on-first-error UBSan suite correctly links the sanitizer runtime and then stops in pinned
+upstream code while `llama_init_from_model` reserves its graph:
+
+```text
+runtime error: applying non-zero offset 96 to null pointer
+incr_ptr_aligned, ggml/src/ggml.c:7160
+ggml_graph_nbytes, ggml/src/ggml.c:7167
+ggml_graph_overhead_custom, ggml/src/ggml.c:7183
+llm_graph_result::reset, src/llama-graph.cpp:1211
+```
+
+This is not an InferSpec writer, parser, bridge, callback, or cleanup failure. The upstream helper
+starts with a null `void *`, aligns its integer representation, converts it back to a pointer, and
+adds the requested byte count through pointer arithmetic:
+
+```c
+void * p = 0;
+incr_ptr_aligned(&p, sizeof(struct ggml_cgraph), 1);
+
+// Inside incr_ptr_aligned(void ** p, ...):
+*p = (void *) ((char *) ptr + size);
+```
+
+The code is using a pointer as a byte-count accumulator. The resulting pointer is not dereferenced,
+but nonzero pointer arithmetic is defined only within an actual object or one past it. A null
+pointer does not designate such an object, so Clang UBSan's `pointer-overflow` report is applicable.
+
+The same implementation remains at live upstream HEAD
+`d3fba0c79db8d25a76031783bf071d02234812e6`, verified directly from the official repository on
+2026-07-15. At that commit, `ggml_graph_nbytes` still initializes `void * p = 0`, and
+`incr_ptr_aligned` still evaluates `(char *) ptr + size`. There is therefore no upstream correction
+at HEAD to review or adopt. A search of the upstream issue tracker did not find a published issue
+for this exact report. That absence is not evidence that the operation is defined.
+
+## Reproduction identity
+
+The failing proof used:
+
+```text
+host                    = Linux aarch64, Debian bookworm container under Colima
+Rust                    = 1.94.0 (4a4ef493e 2026-03-02), LLVM 21.1.8
+C/C++                   = Debian Clang 14.0.6
+native mode             = INFERSPEC_LLAMA_SANITIZER=undefined
+native flags            = -fsanitize=undefined -fno-sanitize-recover=all
+                          -fno-omit-frame-pointer -g
+final runtime           = GCC libubsan.so.1, linked explicitly after Rust's -nodefaultlibs closure
+UBSAN_OPTIONS           = halt_on_error=1:print_stacktrace=1
+target                  = aarch64-unknown-linux-gnu
+```
+
+Official Rust sanitizer support does not include UndefinedBehaviorSanitizer. Consequently, the
+UBSan job instruments every C and C++ compile unit and executes the Rust lifecycle with the
+repository's checked arithmetic and debug/test overflow checks, while the separate ASan job
+instruments Rust, its rebuilt standard library, and the native closure together. The current
+contract's phrase requiring UBSan instrumentation "as well as Rust" cannot be satisfied literally
+with the official Rust compiler. The approved pause does not relax or reinterpret that requirement;
+`A3-LLAMA-10` remains incomplete instead of overstating UBSan coverage. See the
+[official Rust sanitizer support matrix](https://doc.rust-lang.org/stable/unstable-book/compiler-flags/sanitizer.html).
+
+Before the runtime finding, an initial link without an explicit standalone runtime failed on
+unresolved `__ubsan_*` symbols. That was an environment/link-boundary failure, not a product test
+result. Linking `libubsan` made the complete instrumented closure executable and exposed the report
+above.
+
+## Independent positive evidence
+
+- Rust plus the complete llama/ggml and project C++ bridge closure passed ASan using
+  `nightly-2026-07-14`, Rust `1.99.0-nightly (daf2e5e18 2026-07-13)`, `-Zsanitizer=address`, and
+  `-Zbuild-std`.
+- ASan exercised 17 library tests, 13 integration tests, both executable test targets, all fresh
+  subprocess protocol paths, and doc-tests. Leak detection and halt-on-first-error were enabled.
+- The ordinary Linux all-feature locked suite passed all 30 behavioral and build-contract tests.
+- The same complete ordinary suite passed with the container disconnected from every Docker
+  network and Cargo forced offline.
+- The three-stock plus three-instrumented repeatability checkpoint measured a maximum resident set
+  size of 39,016 KiB on Linux. This is 14.9 percent of the 262,144 KiB review ceiling and 7.4
+  percent of the 512 MiB hard-limit profile.
+- ASan, ordinary Linux, and network-disconnected Linux preserved exact stock/instrumented final
+  logit parity and each mode's three-process repeatability.
+- On macOS arm64, all current root, isolated Candle, and isolated llama.cpp formatting, strict
+  clippy, locked test, warnings-denied documentation, and dependency-policy gates pass. Both llama
+  execution modes also pass the complete release suite.
+- The prepared GitHub Actions workflow adds ordinary Linux, ASan, unsuppressed UBSan, RSS,
+  disconnected-network, nested dependency, and macOS/Windows debug plus release gates. It passes
+  `actionlint` 1.7.12 with ShellCheck integration. A private `origin` now exists, but the current
+  branch and new jobs have not been pushed, so none of these new remote jobs has executed. Existing
+  remote CI evidence predates the llama.cpp spike.
+- A disposable A10 proof commit was recursively cloned into a second fresh directory. Its parent
+  and submodule worktrees were clean, source verification and all three formatting gates passed,
+  the workflow passed `actionlint`, and the complete root and llama debug suites passed. Both
+  temporary repositories were removed; the proof commit is not part of the real branch history.
+
+These checks materially reduce memory-safety and containment uncertainty, but they do not cancel a
+known UBSan finding in the production source closure.
+
+## Decision options
+
+### 1. Pause for an upstream correction or a newly reviewed pin
+
+Keep the approved stock identity and sanitizer oracle unchanged. Report `PAUSE` at A10, raise the
+finding upstream only with explicit publication permission, and resume after a corrected commit is
+available and reviewed.
+
+Tradeoff: strongest scientific and security posture, but A10 cannot be marked complete now. A new
+pin would require source, graph-signature, build-identity, repeatability, and instrumentation-parity
+revalidation.
+
+### 2. Approve one exact documented UBSan suppression
+
+Suppress only `pointer-overflow` at `incr_ptr_aligned`, retain halt-on-first-error for every other
+UBSan check, keep ASan unsuppressed, and record the excluded site in CI and execution identity.
+
+Tradeoff: smallest implementation change and keeps production source stock, but knowingly weakens
+the UBSan oracle and accepts compiler-optimization risk at this upstream byte-count idiom. This is
+a security-posture change and cannot be inferred from the current contract.
+
+### 3. Approve an audited source correction under a new identity
+
+Replace the pointer accumulator with checked integer offset arithmetic, carry the patch and digest
+as a distinct non-stock source identity, and rerun every source, graph, native, repeatability,
+portability, and sanitizer gate.
+
+Tradeoff: removes the undefined operation instead of hiding it, but invalidates the contract's
+unmodified-stock identity and broadens A10 into an architect-approved source-maintenance policy.
+The resulting sanitizer success would cover the patched closure, not b9986 stock.
+
+### Rejected direction
+
+Do not globally disable `pointer-overflow`, use recover-and-continue mode, patch the submodule while
+retaining the stock identity, skip model construction under UBSan, or claim GCC/another compiler's
+silence disproves the Clang report. Each would weaken or misstate the evidence.
+
+## Approved disposition
+
+The architect approved option 1 on 2026-07-15. The bounded spike is paused at `A3-LLAMA-10` under
+these constraints:
+
+- Keep llama.cpp `b9986` stock and the source identity unchanged.
+- Keep UBSan halt-on-first-error and unsuppressed. If this branch is pushed, the prepared UBSan CI
+  job is expected to remain red at the recorded upstream operation until a corrected pin is
+  reviewed.
+- Do not carry a local patch, relabel patched code as stock, or repin merely to obtain a green gate.
+- Do not weaken numerical or scientific semantics, tolerance policy, capability claims, or any
+  observation and comparison boundary.
+- Treat options 2 and 3 as rejected for this commitment. Either would require a new explicit
+  security and source-identity decision.
+
+`A3-LLAMA-10` is not complete. `A3-LLAMA-01` through `A3-LLAMA-09` remain positive evidence, while
+the spike and first queue review carry `PAUSE` as their current disposition.
+
+## Conditions to resume
+
+Resume only after all of the following are true:
+
+1. Upstream replaces the null-pointer byte-count accumulator with defined arithmetic, or an exact
+   candidate commit containing an equivalent correction is independently reviewed.
+2. The replacement commit, tree, source inventory, license evidence, and source manifest are
+   locked under a new reviewed identity. The current pin must not move implicitly.
+3. The source/build checks from `A3-LLAMA-03` onward, graph signatures, stock and instrumented
+   identities, deterministic GGUF derivation, repeatability, parity, ASan, unsuppressed UBSan,
+   clean-checkout, and portability gates are rerun against that identity.
+4. The rerun introduces no tolerance, normative-semantic, observation, comparison, or capability
+   change.
+
+The project will not publish the finding or open an upstream issue without explicit permission.

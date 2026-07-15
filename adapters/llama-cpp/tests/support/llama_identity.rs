@@ -234,7 +234,10 @@ fn cargo_feature_graph() -> String {
         ])
         .output()
         .expect("cargo tree launches for identity evidence");
-    assert!(output.status.success(), "cargo tree produces identity evidence");
+    assert!(
+        output.status.success(),
+        "cargo tree produces identity evidence"
+    );
     let normalized = String::from_utf8(output.stdout)
         .expect("cargo tree output is UTF-8")
         .replace('\\', "/");
@@ -267,7 +270,10 @@ fn optional_command_output(program: &str, arguments: &[&str]) -> Option<String> 
 }
 
 fn profile_from_executable(path: &Path) -> &'static str {
-    if path.components().any(|component| component.as_os_str() == "release") {
+    if path
+        .components()
+        .any(|component| component.as_os_str() == "release")
+    {
         "release"
     } else {
         "test"
@@ -338,12 +344,21 @@ fn cpu_model() -> String {
 #[cfg(target_os = "linux")]
 fn cpu_model() -> String {
     let cpuinfo = fs::read_to_string("/proc/cpuinfo").expect("Linux exposes /proc/cpuinfo");
-    let selected = ["vendor_id", "model name", "Hardware", "CPU implementer", "CPU part"]
-        .into_iter()
-        .filter_map(|key| cpuinfo.lines().find(|line| line.starts_with(key)))
-        .map(str::trim)
-        .collect::<Vec<_>>();
-    assert!(!selected.is_empty(), "Linux CPU identity fields are present");
+    let selected = [
+        "vendor_id",
+        "model name",
+        "Hardware",
+        "CPU implementer",
+        "CPU part",
+    ]
+    .into_iter()
+    .filter_map(|key| cpuinfo.lines().find(|line| line.starts_with(key)))
+    .map(str::trim)
+    .collect::<Vec<_>>();
+    assert!(
+        !selected.is_empty(),
+        "Linux CPU identity fields are present"
+    );
     selected.join(";")
 }
 

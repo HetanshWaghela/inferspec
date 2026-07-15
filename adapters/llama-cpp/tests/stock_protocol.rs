@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use inferspec_fixture::{FixtureBundle, FixtureSources, FixtureStore};
 use inferspec_llama_cpp_adapter::{
-    INSTRUMENTED_ADAPTER_ID, INSTRUMENTED_EVALUATOR_ID, STOCK_ADAPTER_ID, STOCK_EVALUATOR_ID,
-    InstrumentationVerdict, assess_instrumentation_sensitivity, instrumented_capabilities,
+    INSTRUMENTED_ADAPTER_ID, INSTRUMENTED_EVALUATOR_ID, InstrumentationVerdict, STOCK_ADAPTER_ID,
+    STOCK_EVALUATOR_ID, assess_instrumentation_sensitivity, instrumented_capabilities,
     stock_capabilities,
 };
 use inferspec_normalize::{
@@ -339,13 +339,14 @@ fn three_fresh_processes_per_mode_are_repeatable_and_instrumentation_neutral() {
     );
     let stock_identity = actual_identity_evidence(ExecutionModeIdentity::Stock);
     let instrumented_identity = actual_identity_evidence(ExecutionModeIdentity::Instrumented);
-    assert_eq!(stock_identity.environment, instrumented_identity.environment);
+    assert_eq!(
+        stock_identity.environment,
+        instrumented_identity.environment
+    );
     assert_ne!(stock_identity.dispatch, instrumented_identity.dispatch);
 
     let stock = (0..3)
-        .map(|_| {
-            normalize_with_identity(&fixture, &program(), stock_identity).unwrap()
-        })
+        .map(|_| normalize_with_identity(&fixture, &program(), stock_identity).unwrap())
         .collect::<Vec<_>>();
     let instrumented = (0..3)
         .map(|_| {

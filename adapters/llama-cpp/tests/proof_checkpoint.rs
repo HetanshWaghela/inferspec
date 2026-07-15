@@ -44,7 +44,10 @@ fn adapter_call_surface_and_executable_directories_remain_contained() {
         "listen(",
     ] {
         assert!(!bridge.contains(forbidden), "bridge contains {forbidden}");
-        assert!(!rust_native.contains(forbidden), "Rust contains {forbidden}");
+        assert!(
+            !rust_native.contains(forbidden),
+            "Rust contains {forbidden}"
+        );
         assert!(!server.contains(forbidden), "server contains {forbidden}");
     }
     for required in [
@@ -76,6 +79,9 @@ fn adapter_call_surface_and_executable_directories_remain_contained() {
                     })
             })
             .collect::<Vec<_>>();
-        assert!(candidates.is_empty(), "unexpected backend libraries: {candidates:?}");
+        assert!(
+            candidates.is_empty(),
+            "unexpected backend libraries: {candidates:?}"
+        );
     }
 }

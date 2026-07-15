@@ -1,6 +1,6 @@
 //! Acceptance contract for the pinned native llama.cpp build.
 
-use inferspec_llama_cpp_adapter::native_build_evidence;
+use inferspec_llama_cpp_adapter::{NativeBuildEvidence, native_build_evidence};
 
 #[test]
 fn pinned_native_build_is_exact_portable_and_static() {
@@ -15,6 +15,7 @@ fn pinned_native_build_is_exact_portable_and_static() {
     );
     assert_eq!(evidence.build_number(), 9986);
     assert_eq!(evidence.configuration(), "Release");
+    assert_sanitizer_contract(evidence);
     assert_eq!(evidence.generator(), "Ninja");
     assert!(!evidence.ninja_version().is_empty());
     assert!(!evidence.cmake_version().is_empty());
@@ -29,12 +30,16 @@ fn pinned_native_build_is_exact_portable_and_static() {
     assert_eq!(evidence.static_archives(), 4);
     assert!(evidence.compile_units() > 0);
     assert_eq!(evidence.bridge_compile_units(), 1);
-    assert!(evidence
-        .bridge_source_manifest()
-        .contains("native/inferspec_llama_bridge.cpp"));
-    assert!(evidence
-        .bridge_archive_manifest()
-        .contains("inferspec_llama_bridge"));
+    assert!(
+        evidence
+            .bridge_source_manifest()
+            .contains("native/inferspec_llama_bridge.cpp")
+    );
+    assert!(
+        evidence
+            .bridge_archive_manifest()
+            .contains("inferspec_llama_bridge")
+    );
     assert!(!evidence.bridge_compiler_manifest().is_empty());
     for required in [
         "c++17",
@@ -71,6 +76,32 @@ fn pinned_native_build_is_exact_portable_and_static() {
     );
     for archive in ["ggml", "ggml-base", "ggml-cpu", "llama"] {
         assert!(evidence.archive_manifest().contains(archive));
+    }
+}
+
+fn assert_sanitizer_contract(evidence: NativeBuildEvidence) {
+    assert_eq!(
+        evidence.sanitizer(),
+        std::env::var("INFERSPEC_LLAMA_SANITIZER")
+            .as_deref()
+            .unwrap_or("none")
+    );
+    let flags = evidence.bridge_flags();
+    assert!(flags.contains(&format!("sanitizer={}", evidence.sanitizer())));
+    match evidence.sanitizer() {
+        "address" => {
+            assert!(flags.contains("-fsanitize=address"));
+            assert!(flags.contains("-fno-omit-frame-pointer"));
+            assert!(flags.contains("-g"));
+        }
+        "undefined" => {
+            assert!(flags.contains("-fsanitize=undefined"));
+            assert!(flags.contains("-fno-sanitize-recover=all"));
+            assert!(flags.contains("-fno-omit-frame-pointer"));
+            assert!(flags.contains("-g"));
+        }
+        "none" => assert!(!flags.contains("-fsanitize=")),
+        other => panic!("unexpected sanitizer mode {other}"),
     }
 }
 

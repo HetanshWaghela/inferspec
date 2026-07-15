@@ -130,12 +130,13 @@ fn main() {
     }
     fs::create_dir_all(&build_dir).expect("create native build directory");
 
+    let sanitizer = sanitizer_mode();
     let mut definitions = DEFINITIONS.to_vec();
     definitions.extend_from_slice(X86_DEFINITIONS);
+    definitions.extend_from_slice(sanitizer_definitions(sanitizer));
 
     configure(&source, &build_dir, &definitions);
     build(&build_dir);
-
     let cache_path = build_dir.join("CMakeCache.txt");
     let commands_path = build_dir.join("compile_commands.json");
     let cache = fs::read_to_string(&cache_path).expect("read CMake cache");
@@ -147,12 +148,12 @@ fn main() {
     );
     let commands = fs::read_to_string(&commands_path).expect("read compile commands");
     let (compile_units, compiled_source_manifest_sha256) =
-        audit_compile_commands(&commands, &source, &build_dir);
+        audit_compile_commands(&commands, &source, &build_dir, sanitizer);
     let archive_manifest = audit_static_archives(&build_dir, &target);
     let static_archives = archive_manifest.lines().count();
     let archive_manifest_sha256 = sha256(archive_manifest.as_bytes());
     let compiler_manifest = compiler_manifest(&build_dir);
-    let bridge = compile_bridge(&manifest_dir, &out_dir, &build_dir, &target);
+    let bridge = compile_bridge(&manifest_dir, &out_dir, &build_dir, &target, sanitizer);
 
     let cache_digest = normalized_blake3(&cache, &source, &build_dir);
     let commands_digest = normalized_json_blake3(&commands, &source, &build_dir);
@@ -167,6 +168,7 @@ fn main() {
          pub(super) const LICENSE_SHA256: &str = {LICENSE_SHA256:?};\n\
          pub(super) const BUILD_NUMBER: u32 = 9986;\n\
          pub(super) const CONFIGURATION: &str = \"Release\";\n\
+         pub(super) const SANITIZER: &str = {sanitizer:?};\n\
          pub(super) const TARGET: &str = {target:?};\n\
          pub(super) const GENERATOR: &str = {GENERATOR:?};\n\
          pub(super) const NINJA_VERSION: &str = {ninja_version:?};\n\
@@ -200,7 +202,40 @@ fn main() {
         .expect("write native build evidence");
 }
 
-fn compile_bridge(manifest: &Path, out: &Path, build: &Path, target: &str) -> BridgeEvidence {
+fn sanitizer_definitions(sanitizer: &str) -> &'static [(&'static str, &'static str)] {
+    match sanitizer {
+        "address" => &[
+            (
+                "CMAKE_C_FLAGS",
+                "-fsanitize=address -fno-omit-frame-pointer -g",
+            ),
+            (
+                "CMAKE_CXX_FLAGS",
+                "-fsanitize=address -fno-omit-frame-pointer -g",
+            ),
+        ],
+        "undefined" => &[
+            (
+                "CMAKE_C_FLAGS",
+                "-fsanitize=undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g",
+            ),
+            (
+                "CMAKE_CXX_FLAGS",
+                "-fsanitize=undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g",
+            ),
+        ],
+        "none" => &[],
+        _ => unreachable!("sanitizer mode is validated"),
+    }
+}
+
+fn compile_bridge(
+    manifest: &Path,
+    out: &Path,
+    build: &Path,
+    target: &str,
+    sanitizer: &str,
+) -> BridgeEvidence {
     let source = manifest.join("native/inferspec_llama_bridge.cpp");
     let header = manifest.join("native/inferspec_llama_bridge.h");
     let mut builder = cc::Build::new();
@@ -220,9 +255,26 @@ fn compile_bridge(manifest: &Path, out: &Path, build: &Path, target: &str) -> Br
         .flag_if_supported("-fno-fast-math")
         .flag_if_supported("-ffp-contract=off")
         .flag_if_supported("/fp:strict");
+    match sanitizer {
+        "address" => {
+            builder
+                .flag("-fsanitize=address")
+                .flag("-fno-omit-frame-pointer")
+                .flag("-g");
+        }
+        "undefined" => {
+            builder
+                .flag("-fsanitize=undefined")
+                .flag("-fno-sanitize-recover=all")
+                .flag("-fno-omit-frame-pointer")
+                .flag("-g");
+        }
+        "none" => {}
+        _ => unreachable!("sanitizer mode is validated"),
+    }
     let tool = builder.get_compiler();
     let compiler_manifest = bridge_compiler_manifest(&tool);
-    let flags = bridge_flag_manifest(&tool, manifest, out);
+    let flags = bridge_flag_manifest(&tool, manifest, out, sanitizer);
     builder.compile("inferspec_llama_bridge");
 
     let mut source_manifest = String::new();
@@ -278,11 +330,18 @@ fn compile_bridge(manifest: &Path, out: &Path, build: &Path, target: &str) -> Br
 
 fn bridge_compiler_manifest(tool: &cc::Tool) -> String {
     let mut version = tool.to_command();
-    version.arg(if tool.is_like_msvc() { "/?" } else { "--version" });
+    version.arg(if tool.is_like_msvc() {
+        "/?"
+    } else {
+        "--version"
+    });
     let output = version.output().expect("query bridge compiler version");
     let mut reported = String::from_utf8(output.stdout).expect("compiler stdout is UTF-8");
     reported.push_str(&String::from_utf8(output.stderr).expect("compiler stderr is UTF-8"));
-    assert!(!reported.trim().is_empty(), "bridge compiler reports its identity");
+    assert!(
+        !reported.trim().is_empty(),
+        "bridge compiler reports its identity"
+    );
     format!(
         "path={}\nversion={}\n",
         resolved_program_path(tool.path())
@@ -316,8 +375,8 @@ fn resolved_program_path(program: &Path) -> PathBuf {
         .unwrap_or_default();
     for directory in directories {
         for extension in &extensions {
-                let mut name = program.as_os_str().to_owned();
-                name.push(extension);
+            let mut name = program.as_os_str().to_owned();
+            name.push(extension);
             let candidate = directory.join(name);
             if candidate.is_file() {
                 return fs::canonicalize(&candidate).unwrap_or(candidate);
@@ -327,7 +386,7 @@ fn resolved_program_path(program: &Path) -> PathBuf {
     program.to_path_buf()
 }
 
-fn bridge_flag_manifest(tool: &cc::Tool, manifest: &Path, out: &Path) -> String {
+fn bridge_flag_manifest(tool: &cc::Tool, manifest: &Path, out: &Path, sanitizer: &str) -> String {
     let arguments = tool
         .args()
         .iter()
@@ -336,7 +395,7 @@ fn bridge_flag_manifest(tool: &cc::Tool, manifest: &Path, out: &Path) -> String 
         .join("\n");
     let normalized = normalize_path_text(&arguments, manifest, out);
     format!(
-        "c++17;opt-level=2;warnings;extra-warnings;warnings-as-errors;no-fast-math;\
+        "sanitizer={sanitizer};c++17;opt-level=2;warnings;extra-warnings;warnings-as-errors;no-fast-math;\
          fp-contract-off;hidden-visibility\ncompiler-arguments:\n{normalized}\n"
     )
 }
@@ -360,6 +419,7 @@ fn emit_rerun_policy() {
     println!("cargo:rerun-if-changed=vendor/llama.cpp");
     println!("cargo:rerun-if-changed=native");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-env-changed=INFERSPEC_LLAMA_SANITIZER");
     for variable in [
         "AR",
         "CC",
@@ -394,6 +454,19 @@ fn emit_rerun_policy() {
         "_CL_",
     ] {
         println!("cargo:rerun-if-env-changed={variable}");
+    }
+}
+
+fn sanitizer_mode() -> &'static str {
+    match env::var("INFERSPEC_LLAMA_SANITIZER") {
+        Ok(value) if value == "address" => "address",
+        Ok(value) if value == "undefined" => "undefined",
+        Ok(value) if value == "none" => "none",
+        Ok(value) => panic!("unsupported INFERSPEC_LLAMA_SANITIZER value {value:?}"),
+        Err(env::VarError::NotPresent) => "none",
+        Err(env::VarError::NotUnicode(_)) => {
+            panic!("INFERSPEC_LLAMA_SANITIZER must be Unicode")
+        }
     }
 }
 
@@ -503,13 +576,19 @@ fn cache_value<'a>(cache: &'a str, key: &str) -> Option<&'a str> {
     })
 }
 
-fn audit_compile_commands(commands: &str, source: &Path, build: &Path) -> (usize, String) {
+fn audit_compile_commands(
+    commands: &str,
+    source: &Path,
+    build: &Path,
+    sanitizer: &str,
+) -> (usize, String) {
     let parsed: Value = serde_json::from_str(commands).expect("valid compile_commands.json");
     let units = parsed.as_array().expect("compile commands array");
     assert!(!units.is_empty(), "no native compile units");
     let mut source_manifest = Vec::with_capacity(units.len());
     for unit in units {
         let arguments = compile_arguments(unit);
+        audit_sanitizer_arguments(&arguments, sanitizer);
         for argument in &arguments {
             let argument = argument
                 .trim_matches(|character| matches!(character, '"' | '\''))
@@ -568,6 +647,60 @@ fn audit_compile_commands(commands: &str, source: &Path, build: &Path) -> (usize
     }
     source_manifest.sort_unstable();
     (units.len(), sha256(source_manifest.concat().as_bytes()))
+}
+
+fn audit_sanitizer_arguments(arguments: &[String], sanitizer: &str) {
+    let has = |expected: &str| {
+        arguments.iter().any(|argument| {
+            argument
+                .trim_matches(|character| matches!(character, '"' | '\''))
+                .eq_ignore_ascii_case(expected)
+        })
+    };
+    match sanitizer {
+        "address" => {
+            assert!(
+                has("-fsanitize=address"),
+                "ASan is missing from a native unit"
+            );
+            assert!(
+                has("-fno-omit-frame-pointer"),
+                "ASan frame pointers are missing from a native unit"
+            );
+            assert!(
+                has("-g"),
+                "ASan debug locations are missing from a native unit"
+            );
+        }
+        "undefined" => {
+            assert!(
+                has("-fsanitize=undefined"),
+                "UBSan is missing from a native unit"
+            );
+            assert!(
+                has("-fno-sanitize-recover=all"),
+                "UBSan recovery is enabled for a native unit"
+            );
+            assert!(
+                has("-fno-omit-frame-pointer"),
+                "UBSan frame pointers are missing from a native unit"
+            );
+            assert!(
+                has("-g"),
+                "UBSan debug locations are missing from a native unit"
+            );
+        }
+        "none" => assert!(
+            !arguments.iter().any(|argument| {
+                let argument = argument
+                    .trim_matches(|character| matches!(character, '"' | '\''))
+                    .to_ascii_lowercase();
+                argument.starts_with("-fsanitize=") || argument.starts_with("/fsanitize=")
+            }),
+            "production native unit unexpectedly enables a sanitizer"
+        ),
+        _ => unreachable!("sanitizer mode is validated"),
+    }
 }
 
 fn compile_arguments(unit: &Value) -> Vec<String> {

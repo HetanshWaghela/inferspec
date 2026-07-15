@@ -297,7 +297,11 @@ rather than assume cross-platform bit equality.
 6. Measure same-mode repeatability and compare stock/instrumented final logits without an invented
    tolerance.
 
-## Unresolved evidence gaps
+## Pre-spike evidence gaps
+
+The following gaps were recorded when this candidate review was written. The later evidence and
+disposition sections are authoritative for which gaps the Candle and llama.cpp spikes subsequently
+resolved or converted into a pause condition.
 
 - No external-engine proof spike has been built or executed in this commitment horizon.
 - No candidate has loaded the current fixture through the InferSpec subprocess protocol.
@@ -408,10 +412,11 @@ llama.cpp then supplies the more independent execution path and richer dispatch 
 
 ## Smallest next human decision
 
-Approve or reject the bundled `CONTINUE` disposition above. Approval commits Candle as the first
-stock spike, retains llama.cpp second, and accepts the listed capability, instrumentation, identity,
-and trusted-artifact boundaries. It does not approve tolerances, external findings, arbitrary model
-files, or later phases.
+The original `CONTINUE` decision below has been exercised through the Candle review and the bounded
+llama.cpp spike. The next human decision is intentionally deferred: review an upstream commit that
+removes the recorded UBSan violation, then approve or reject that exact source pin. No engine
+integration choice, tolerance policy, external publication, arbitrary model-file support, broader
+Gate A work, or later phase is activated by the current pause.
 
 ## Architect disposition
 
@@ -441,3 +446,25 @@ llama.cpp capability without reusing a false context predicate. The architect's 
 required bounded-spike directions therefore includes a protocol v2 successor that adds only the
 llama.cpp b9986 constraint vocabulary and leaves profile v0 mathematics and the complete frozen v1
 definition unchanged. There is no released or external v1 consumer.
+
+## A3 sanitizer checkpoint disposition
+
+- **Decision:** `PAUSE`
+- **Completed evidence:** Candle proof spike; llama.cpp `A3-LLAMA-01` through `A3-LLAMA-09`
+- **Incomplete task:** `A3-LLAMA-10`
+- **Reason:** the unmodified b9986 source executes nonzero pointer arithmetic from a null pointer in
+  `ggml_graph_nbytes`; a correctly linked, halt-on-first-error UBSan run detects it during stock
+  model construction
+- **Upstream check:** official repository HEAD
+  `d3fba0c79db8d25a76031783bf071d02234812e6` retains the same operation as of 2026-07-15
+- **Required next source action:** wait for and independently review an upstream correction or
+  candidate pin before changing the locked source identity
+- **Rejected for this commitment:** suppressing the check, patching while retaining stock identity,
+  or repinning only to make the gate green
+- **Not activated:** numerical cross-engine comparison, engine integration, later Gate A expansion,
+  campaigns, or Phases B-E
+- **Owner:** InferSpec architect
+- **Date:** 2026-07-15
+
+The full reproduction, positive sanitizer and containment evidence, tradeoffs, and exact resume
+criteria are recorded in [`llama-cpp-b9986-ubsan-review.md`](llama-cpp-b9986-ubsan-review.md).

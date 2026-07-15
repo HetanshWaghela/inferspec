@@ -1,6 +1,7 @@
 # A3 llama.cpp b9986 proof spike
 
-- **Status:** Approved contract; implementation pending
+- **Status:** `PAUSE` at A3-LLAMA-10 because stock upstream fails unsuppressed UBSan; see the
+  [`approved UBSan disposition`](llama-cpp-b9986-ubsan-review.md)
 - **Task ID:** `A3-LLAMA-01`
 - **Decision:** Prove the neutral seams with pinned stock llama.cpp and separately identified graph instrumentation
 - **Current default:** Portable static CPU archives, one thread, f32 weights and KV, exact tiny proof envelope

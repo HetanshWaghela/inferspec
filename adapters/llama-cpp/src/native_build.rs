@@ -41,6 +41,12 @@ impl NativeBuildEvidence {
         CONFIGURATION
     }
 
+    /// Returns the exact native sanitizer mode, or `none` for production builds.
+    #[must_use]
+    pub const fn sanitizer(self) -> &'static str {
+        SANITIZER
+    }
+
     /// Returns the native Cargo target triple.
     #[must_use]
     pub const fn target(self) -> &'static str {
