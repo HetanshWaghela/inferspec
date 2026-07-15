@@ -3,7 +3,7 @@
 mod build_path;
 
 use std::env;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fmt::Write;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -125,39 +125,31 @@ fn main() {
     emit_rerun_policy();
     reject_ambient_overrides();
 
-    let host = env::var("HOST").expect("host triple");
-    let target = env::var("TARGET").expect("target triple");
-    assert_eq!(
-        host, target,
-        "cross-compilation is not admitted by the proof build"
-    );
+    let target = native_target();
 
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest dir"));
     let source = manifest_dir.join("vendor/llama.cpp");
     let source_patch = manifest_dir.join(SOURCE_PATCH);
-    verify_source(&source);
-    for git_file in ["HEAD", "index", "packed-refs"] {
-        let path = git(source.as_path(), &["rev-parse", "--git-path", git_file]);
-        println!("cargo:rerun-if-changed={}", path.trim());
-    }
+    verify_source_and_emit_git_dependencies(&source);
 
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     let effective_source_path = effective_source_worktree_path(&env::temp_dir(), &out_dir, sha256);
     let mut effective_source =
         EffectiveSource::create(&source, &source_patch, &effective_source_path);
-    let build_dir = out_dir.join("llama-build");
-    if build_dir.exists() {
-        fs::remove_dir_all(&build_dir).expect("remove stale native build directory");
-    }
-    fs::create_dir_all(&build_dir).expect("create native build directory");
+    let build_dir = fresh_native_build_directory(&out_dir);
 
     let sanitizer = sanitizer_mode();
-    let mut definitions = DEFINITIONS.to_vec();
-    definitions.extend_from_slice(X86_DEFINITIONS);
-    definitions.extend_from_slice(sanitizer_definitions(sanitizer));
+    let definitions = native_definitions(sanitizer);
+    let (c_compiler, cxx_compiler) = native_compilers(&target);
 
-    configure(effective_source.path(), &build_dir, &definitions);
-    build(&build_dir);
+    configure(
+        effective_source.path(),
+        &build_dir,
+        &definitions,
+        &c_compiler,
+        &cxx_compiler,
+    );
+    build(&build_dir, &c_compiler, &cxx_compiler);
     let cache_path = build_dir.join("CMakeCache.txt");
     let commands_path = build_dir.join("compile_commands.json");
     let cache = fs::read_to_string(&cache_path).expect("read CMake cache");
@@ -173,8 +165,15 @@ fn main() {
     let archive_manifest = audit_static_archives(&build_dir, &target);
     let static_archives = archive_manifest.lines().count();
     let archive_manifest_sha256 = sha256(archive_manifest.as_bytes());
-    let compiler_manifest = compiler_manifest(&build_dir);
-    let bridge = compile_bridge(&manifest_dir, &out_dir, &build_dir, &target, sanitizer);
+    let compiler_manifest = compiler_manifest(&build_dir, &c_compiler, &cxx_compiler);
+    let bridge = compile_bridge(
+        &manifest_dir,
+        &out_dir,
+        &build_dir,
+        &target,
+        sanitizer,
+        &cxx_compiler,
+    );
 
     let cache_digest = normalized_blake3(&cache, effective_source.path(), &build_dir);
     let commands_digest = normalized_json_blake3(&commands, effective_source.path(), &build_dir);
@@ -227,6 +226,40 @@ fn main() {
         .expect("write native build evidence");
     effective_source.remove();
     verify_source(&source);
+}
+
+fn native_target() -> String {
+    let host = env::var("HOST").expect("host triple");
+    let target = env::var("TARGET").expect("target triple");
+    assert_eq!(
+        host, target,
+        "cross-compilation is not admitted by the proof build"
+    );
+    target
+}
+
+fn verify_source_and_emit_git_dependencies(source: &Path) {
+    verify_source(source);
+    for git_file in ["HEAD", "index", "packed-refs"] {
+        let path = git(source, &["rev-parse", "--git-path", git_file]);
+        println!("cargo:rerun-if-changed={}", path.trim());
+    }
+}
+
+fn fresh_native_build_directory(out_dir: &Path) -> PathBuf {
+    let build_dir = out_dir.join("llama-build");
+    if build_dir.exists() {
+        fs::remove_dir_all(&build_dir).expect("remove stale native build directory");
+    }
+    fs::create_dir_all(&build_dir).expect("create native build directory");
+    build_dir
+}
+
+fn native_definitions(sanitizer: &str) -> Vec<(&'static str, &'static str)> {
+    let mut definitions = DEFINITIONS.to_vec();
+    definitions.extend_from_slice(X86_DEFINITIONS);
+    definitions.extend_from_slice(sanitizer_definitions(sanitizer));
+    definitions
 }
 
 impl EffectiveSource {
@@ -464,6 +497,7 @@ fn compile_bridge(
     build: &Path,
     target: &str,
     sanitizer: &str,
+    native_cxx_compiler: &cc::Tool,
 ) -> BridgeEvidence {
     let source = manifest.join("native/inferspec_llama_bridge.cpp");
     let header = manifest.join("native/inferspec_llama_bridge.h");
@@ -484,6 +518,10 @@ fn compile_bridge(
         .flag_if_supported("-fno-fast-math")
         .flag_if_supported("-ffp-contract=off")
         .flag_if_supported("/fp:strict");
+    builder.compiler(native_cxx_compiler.path());
+    for (key, value) in native_cxx_compiler.env() {
+        builder.env(key, value);
+    }
     match sanitizer {
         "address" => {
             builder
@@ -502,6 +540,11 @@ fn compile_bridge(
         _ => unreachable!("sanitizer mode is validated"),
     }
     let tool = builder.get_compiler();
+    assert_eq!(
+        comparable_program_path(tool.path()),
+        comparable_program_path(native_cxx_compiler.path()),
+        "bridge and upstream C++ compiler mismatch"
+    );
     let compiler_manifest = bridge_compiler_manifest(&tool);
     let flags = bridge_flag_manifest(&tool, manifest, out, sanitizer);
     builder.compile("inferspec_llama_bridge");
@@ -613,6 +656,17 @@ fn resolved_program_path(program: &Path) -> PathBuf {
         }
     }
     program.to_path_buf()
+}
+
+fn comparable_program_path(program: &Path) -> String {
+    let path = resolved_program_path(program)
+        .to_string_lossy()
+        .replace('\\', "/");
+    if cfg!(windows) {
+        path.to_ascii_lowercase()
+    } else {
+        path
+    }
 }
 
 fn bridge_flag_manifest(tool: &cc::Tool, manifest: &Path, out: &Path, sanitizer: &str) -> String {
@@ -778,7 +832,54 @@ fn verify_source(source: &Path) {
     );
 }
 
-fn configure(source: &Path, build_dir: &Path, definitions: &[(&str, &str)]) {
+fn native_compilers(target: &str) -> (cc::Tool, cc::Tool) {
+    let mut c_build = cc::Build::new();
+    c_build.cargo_metadata(false);
+    let c_compiler = c_build.get_compiler();
+
+    let mut cxx_build = cc::Build::new();
+    cxx_build.cargo_metadata(false).cpp(true);
+    let cxx_compiler = cxx_build.get_compiler();
+
+    let target_is_msvc = target.ends_with("-windows-msvc");
+    assert_eq!(
+        c_compiler.is_like_msvc(),
+        target_is_msvc,
+        "C compiler ABI is incompatible with target {target}"
+    );
+    assert_eq!(
+        cxx_compiler.is_like_msvc(),
+        target_is_msvc,
+        "C++ compiler ABI is incompatible with target {target}"
+    );
+    assert_eq!(
+        compiler_family(&c_compiler),
+        compiler_family(&cxx_compiler),
+        "C and C++ compilers are from different toolchain families"
+    );
+
+    (c_compiler, cxx_compiler)
+}
+
+fn compiler_family(tool: &cc::Tool) -> &'static str {
+    if tool.is_like_msvc() {
+        "msvc"
+    } else if tool.is_like_clang() {
+        "clang"
+    } else if tool.is_like_gnu() {
+        "gnu"
+    } else {
+        "other"
+    }
+}
+
+fn configure(
+    source: &Path,
+    build_dir: &Path,
+    definitions: &[(&str, &str)],
+    c_compiler: &cc::Tool,
+    cxx_compiler: &cc::Tool,
+) {
     let mut cmake = command("cmake");
     cmake
         .args(["-G", GENERATOR])
@@ -786,14 +887,23 @@ fn configure(source: &Path, build_dir: &Path, definitions: &[(&str, &str)]) {
         .arg(source)
         .args(["-B"])
         .arg(build_dir)
-        .arg("-Wno-dev");
+        .arg("-Wno-dev")
+        .arg(cmake_path_definition(
+            "-DCMAKE_C_COMPILER=",
+            c_compiler.path(),
+        ))
+        .arg(cmake_path_definition(
+            "-DCMAKE_CXX_COMPILER=",
+            cxx_compiler.path(),
+        ));
     for (key, value) in definitions {
         cmake.arg(format!("-D{key}={value}"));
     }
+    apply_compiler_environment(&mut cmake, c_compiler, cxx_compiler);
     output(&mut cmake, "configure llama.cpp");
 }
 
-fn build(build_dir: &Path) {
+fn build(build_dir: &Path, c_compiler: &cc::Tool, cxx_compiler: &cc::Tool) {
     let mut cmake = command("cmake");
     cmake.args(["--build"]).arg(build_dir).args([
         "--config",
@@ -803,7 +913,35 @@ fn build(build_dir: &Path) {
         "--parallel",
         "2",
     ]);
+    apply_compiler_environment(&mut cmake, c_compiler, cxx_compiler);
     output(&mut cmake, "build llama.cpp");
+}
+
+fn cmake_path_definition(prefix: &str, path: &Path) -> OsString {
+    let mut definition = OsString::from(prefix);
+    definition.push(path.as_os_str());
+    definition
+}
+
+fn apply_compiler_environment(
+    command: &mut Command,
+    c_compiler: &cc::Tool,
+    cxx_compiler: &cc::Tool,
+) {
+    for (key, value) in c_compiler.env() {
+        command.env(key, value);
+    }
+    for (key, value) in cxx_compiler.env() {
+        if let Some((_, c_value)) = c_compiler.env().iter().find(|(c_key, _)| c_key == key) {
+            assert_eq!(
+                c_value,
+                value,
+                "C and C++ compiler environments disagree for {}",
+                key.to_string_lossy()
+            );
+        }
+        command.env(key, value);
+    }
 }
 
 fn audit_cache(cache: &str, definitions: &[(&str, &str)]) {
@@ -1028,16 +1166,21 @@ fn relative_path(root: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
-fn compiler_manifest(build: &Path) -> String {
+fn compiler_manifest(build: &Path, c_compiler: &cc::Tool, cxx_compiler: &cc::Tool) -> String {
     let mut manifest = String::new();
-    for (language, file_name) in [
-        ("C", "CMakeCCompiler.cmake"),
-        ("CXX", "CMakeCXXCompiler.cmake"),
+    for (language, file_name, selected) in [
+        ("C", "CMakeCCompiler.cmake", c_compiler),
+        ("CXX", "CMakeCXXCompiler.cmake", cxx_compiler),
     ] {
         let files = find_named_files(&build.join("CMakeFiles"), file_name);
         assert_eq!(files.len(), 1, "expected one {language} compiler record");
         let record = fs::read_to_string(&files[0]).expect("read CMake compiler record");
         let compiler = cmake_assignment(&record, &format!("CMAKE_{language}_COMPILER"));
+        assert_eq!(
+            comparable_program_path(Path::new(compiler)),
+            comparable_program_path(selected.path()),
+            "CMake {language} compiler differs from the selected proof toolchain"
+        );
         let compiler_id = cmake_assignment(&record, &format!("CMAKE_{language}_COMPILER_ID"));
         let compiler_version =
             cmake_assignment(&record, &format!("CMAKE_{language}_COMPILER_VERSION"));

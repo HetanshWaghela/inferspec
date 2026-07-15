@@ -118,6 +118,26 @@ fn effective_source_staging_avoids_nested_target_paths() {
     );
 }
 
+#[test]
+fn cmake_and_bridge_use_one_target_compatible_native_toolchain() {
+    let build = include_str!("../build.rs");
+    for required in [
+        "fn native_compilers(target: &str)",
+        "-DCMAKE_C_COMPILER=",
+        "-DCMAKE_CXX_COMPILER=",
+        "c_compiler.env()",
+        "cxx_compiler.env()",
+        "c_compiler.is_like_msvc()",
+        "cxx_compiler.is_like_msvc()",
+        "compiler_manifest(&build_dir, &c_compiler, &cxx_compiler)",
+    ] {
+        assert!(
+            build.contains(required),
+            "native toolchain contract is missing {required}"
+        );
+    }
+}
+
 fn path_test_digest(bytes: &[u8]) -> String {
     let digit = if bytes.windows(7).any(|window| window == b"release") {
         'b'
