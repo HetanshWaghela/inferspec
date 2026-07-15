@@ -1,6 +1,7 @@
 #include "inferspec_llama_bridge.h"
 
 #include "ggml-backend.h"
+#include "ggml.h"
 #include "llama.h"
 
 #include <array>
@@ -703,6 +704,34 @@ extern "C" int32_t inferspec_llama_instrumented_run(
 
 extern "C" uint64_t inferspec_llama_model_load_count(void) {
     return g_model_load_count.load(std::memory_order_relaxed);
+}
+
+extern "C" int32_t inferspec_llama_graph_layout_probe(
+    size_t graph_size,
+    uint32_t grads,
+    size_t * overhead,
+    size_t * used) {
+    try {
+        if (grads > 1 || overhead == nullptr || used == nullptr) {
+            return INFERSPEC_LLAMA_INVALID_ARGUMENT;
+        }
+        const size_t required = ggml_graph_overhead_custom(graph_size, grads != 0);
+        const ggml_init_params params = {
+            /*.mem_size   =*/ required,
+            /*.mem_buffer =*/ nullptr,
+            /*.no_alloc   =*/ true,
+        };
+        std::unique_ptr<ggml_context, decltype(&ggml_free)> context(ggml_init(params), &ggml_free);
+        if (context == nullptr ||
+            ggml_new_graph_custom(context.get(), graph_size, grads != 0) == nullptr) {
+            return INFERSPEC_LLAMA_BACKEND_FAILURE;
+        }
+        *overhead = required;
+        *used = ggml_used_mem(context.get());
+        return *overhead == *used ? INFERSPEC_LLAMA_OK : INFERSPEC_LLAMA_BACKEND_FAILURE;
+    } catch (...) {
+        return INFERSPEC_LLAMA_EXCEPTION;
+    }
 }
 
 extern "C" int32_t inferspec_llama_force_exception(void) {

@@ -1,4 +1,4 @@
-//! Pinned llama.cpp b9986 proof adapter.
+//! Separately identified llama.cpp b9986 plus graph-size-fix proof adapter.
 
 mod gguf;
 mod native;
@@ -14,17 +14,18 @@ pub use gguf::{DerivedArtifactEvidence, GgufError, derive_artifact_evidence};
 pub use native_build::{NativeBuildEvidence, native_build_evidence};
 pub use server::{serve_instrumented_stdio, serve_stock_stdio};
 
-/// Stable stock-adapter implementation identity for the bounded proof path.
-pub const STOCK_ADAPTER_ID: &str = "inferspec.llama-cpp-b9986-stock-cpu.v1";
+/// Stable no-callback candidate-adapter identity for the bounded proof path.
+pub const STOCK_ADAPTER_ID: &str = "inferspec.llama-cpp-b9986-graph-size-fix-uninstrumented-cpu.v1";
 
-/// Stable evaluator identity for unmodified llama.cpp b9986 CPU/f32 execution.
-pub const STOCK_EVALUATOR_ID: &str = "llama.cpp-b9986-stock-f32.v1";
+/// Stable evaluator identity for corrected llama.cpp b9986 CPU/f32 execution.
+pub const STOCK_EVALUATOR_ID: &str = "llama.cpp-b9986-plus-graph-size-fix-f32.v1";
 
-/// Stable instrumented-adapter identity for the bounded graph-callback path.
-pub const INSTRUMENTED_ADAPTER_ID: &str = "inferspec.llama-cpp-b9986-instrumented-cpu.v1";
+/// Stable instrumented candidate-adapter identity for the bounded graph-callback path.
+pub const INSTRUMENTED_ADAPTER_ID: &str =
+    "inferspec.llama-cpp-b9986-graph-size-fix-instrumented-cpu.v1";
 
-/// Stable evaluator identity for llama.cpp b9986 public callback execution.
-pub const INSTRUMENTED_EVALUATOR_ID: &str = "llama.cpp-b9986-cb-eval-f32.v1";
+/// Stable evaluator identity for corrected llama.cpp b9986 public callback execution.
+pub const INSTRUMENTED_EVALUATOR_ID: &str = "llama.cpp-b9986-plus-graph-size-fix-cb-eval-f32.v1";
 
 const PREFILL_GRAPH_SIGNATURES: [&str; 4] = [
     "f38b41cb0b13d77dce738ca99e6210a2125b39878b275b24673e9f944642ba4e",
@@ -133,5 +134,5 @@ fn capabilities(observations: Vec<ObservationCapability>) -> CapabilityPredicate
         observations,
         Vec::new(),
     )
-    .expect("the frozen stock llama.cpp capability is canonical")
+    .expect("the frozen llama.cpp candidate capability is canonical")
 }

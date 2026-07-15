@@ -157,11 +157,11 @@ fn write_failure(
         ),
         AdapterFailure::Unsupported => (
             AdapterErrorCode::UnsupportedCapability,
-            "fixture is outside the stock llama.cpp b9986 subset",
+            "fixture is outside the llama.cpp candidate subset",
         ),
         AdapterFailure::Internal | AdapterFailure::Output => (
             AdapterErrorCode::Internal,
-            "stock llama.cpp execution failed",
+            "llama.cpp candidate execution failed",
         ),
     };
     write_error(output, request_id, code, message)

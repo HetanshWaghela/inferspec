@@ -3,7 +3,7 @@ resolver = "3"
 
 [package]
 name = "inferspec-llama-cpp-adapter"
-description = "Pinned llama.cpp b9986 CPU adapter for the InferSpec proof spike"
+description = "Identified llama.cpp b9986 plus graph-size-fix CPU adapter for the InferSpec proof spike"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.94"

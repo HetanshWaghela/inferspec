@@ -1,6 +1,9 @@
 //! Acceptance contract for the pinned native llama.cpp build.
 
-use inferspec_llama_cpp_adapter::{NativeBuildEvidence, native_build_evidence};
+use inferspec_llama_cpp_adapter::{
+    INSTRUMENTED_ADAPTER_ID, INSTRUMENTED_EVALUATOR_ID, NativeBuildEvidence, STOCK_ADAPTER_ID,
+    STOCK_EVALUATOR_ID, native_build_evidence,
+};
 
 #[test]
 fn pinned_native_build_is_exact_portable_and_static() {
@@ -14,6 +17,7 @@ fn pinned_native_build_is_exact_portable_and_static() {
         "17e857349a47a0010e494c4fb8cca692a68bd1e1"
     );
     assert_eq!(evidence.build_number(), 9986);
+    assert_candidate_source_identity(evidence);
     assert_eq!(evidence.configuration(), "Release");
     assert_sanitizer_contract(evidence);
     assert_eq!(evidence.generator(), "Ninja");
@@ -55,6 +59,8 @@ fn pinned_native_build_is_exact_portable_and_static() {
     }
     for digest in [
         evidence.source_manifest_sha256(),
+        evidence.source_patch_sha256(),
+        evidence.effective_ggml_c_sha256(),
         evidence.license_sha256(),
         evidence.cache_digest(),
         evidence.compile_commands_digest(),
@@ -76,6 +82,54 @@ fn pinned_native_build_is_exact_portable_and_static() {
     );
     for archive in ["ggml", "ggml-base", "ggml-cpu", "llama"] {
         assert!(evidence.archive_manifest().contains(archive));
+    }
+
+    assert_candidate_protocol_identity();
+}
+
+fn assert_candidate_source_identity(evidence: NativeBuildEvidence) {
+    assert_eq!(
+        evidence.source_policy(),
+        "b9986+inferspec.ggml-graph-size-defined-arithmetic.v1"
+    );
+    assert_eq!(
+        evidence.source_patch_sha256(),
+        "4ae1693819d6289736fba6512f40742c6c4e48e63d29219ae31fcfcafff94dba"
+    );
+    assert_eq!(
+        evidence.effective_ggml_c_sha256(),
+        "f0e2091159b5d633d0ff7996cca929630bdd2572ed68126c879c43e32d813f8d"
+    );
+    assert_eq!(
+        evidence.effective_source_changed_files(),
+        "ggml/src/ggml.c\n"
+    );
+}
+
+fn assert_candidate_protocol_identity() {
+    assert_eq!(
+        STOCK_ADAPTER_ID,
+        "inferspec.llama-cpp-b9986-graph-size-fix-uninstrumented-cpu.v1"
+    );
+    assert_eq!(
+        STOCK_EVALUATOR_ID,
+        "llama.cpp-b9986-plus-graph-size-fix-f32.v1"
+    );
+    assert_eq!(
+        INSTRUMENTED_ADAPTER_ID,
+        "inferspec.llama-cpp-b9986-graph-size-fix-instrumented-cpu.v1"
+    );
+    assert_eq!(
+        INSTRUMENTED_EVALUATOR_ID,
+        "llama.cpp-b9986-plus-graph-size-fix-cb-eval-f32.v1"
+    );
+    for identity in [
+        STOCK_ADAPTER_ID,
+        STOCK_EVALUATOR_ID,
+        INSTRUMENTED_ADAPTER_ID,
+        INSTRUMENTED_EVALUATOR_ID,
+    ] {
+        assert!(!identity.contains("stock"), "candidate mislabeled as stock");
     }
 }
 

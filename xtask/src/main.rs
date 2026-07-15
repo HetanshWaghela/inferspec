@@ -3,7 +3,7 @@
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use sha2::{Digest, Sha256};
@@ -17,12 +17,20 @@ const LLAMA_LICENSE_SHA256: &str =
     "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d";
 const LLAMA_SUBMODULE_KEY: &str = "submodule.adapters/llama-cpp/vendor/llama.cpp.url";
 const LLAMA_SUBMODULE_PATH: &str = "adapters/llama-cpp/vendor/llama.cpp";
+const LLAMA_CANDIDATE_PATCH_PATH: &str =
+    "adapters/llama-cpp/patches/ggml-graph-size-defined-arithmetic.patch";
+const LLAMA_CANDIDATE_PATCH_SHA256: &str =
+    "4ae1693819d6289736fba6512f40742c6c4e48e63d29219ae31fcfcafff94dba";
+const LLAMA_CANDIDATE_GGML_C_SHA256: &str =
+    "f0e2091159b5d633d0ff7996cca929630bdd2572ed68126c879c43e32d813f8d";
+const LLAMA_CANDIDATE_CHANGED_FILES: &str = "ggml/src/ggml.c";
 
 fn main() -> ExitCode {
     match env::args().nth(1).as_deref() {
         Some("check-reference-libm-features") => check_reference_libm_features(),
         Some("check-candle-features") => check_candle_features(),
         Some("verify-llama-source") => verify_llama_source(),
+        Some("verify-llama-candidate") => verify_llama_candidate(),
         Some(command) => {
             eprintln!("unknown xtask command: {command}");
             ExitCode::FAILURE
@@ -30,7 +38,8 @@ fn main() -> ExitCode {
         None => {
             eprintln!(
                 "usage: cargo run -p xtask -- \
-                 <check-reference-libm-features|check-candle-features|verify-llama-source>"
+                 <check-reference-libm-features|check-candle-features|verify-llama-source|\
+                 verify-llama-candidate>"
             );
             ExitCode::FAILURE
         }
@@ -46,10 +55,21 @@ struct LlamaSourceFacts {
     license_sha256: String,
 }
 
+struct LlamaCandidateFacts {
+    patch_sha256: String,
+    status: String,
+    changed_files: String,
+    diff_sha256: String,
+    effective_ggml_c_sha256: String,
+}
+
+struct CandidateWorktree {
+    repository: PathBuf,
+    path: PathBuf,
+}
+
 fn verify_llama_source() -> ExitCode {
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("xtask is directly below the workspace root");
+    let workspace = workspace();
     let source = workspace.join(LLAMA_SUBMODULE_PATH);
     let Ok(metadata) = fs::symlink_metadata(&source) else {
         eprintln!("llama.cpp submodule is missing; initialize submodules recursively");
@@ -60,30 +80,7 @@ fn verify_llama_source() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let facts = (|| {
-        Ok::<_, &'static str>(LlamaSourceFacts {
-            url: git_text(
-                workspace,
-                &[
-                    "config",
-                    "--file",
-                    ".gitmodules",
-                    "--get",
-                    LLAMA_SUBMODULE_KEY,
-                ],
-            )?,
-            head: git_text(&source, &["rev-parse", "HEAD"])?,
-            tree: git_text(&source, &["rev-parse", "HEAD^{tree}"])?,
-            status: git_text(
-                &source,
-                &["status", "--porcelain=v1", "--untracked-files=all"],
-            )?,
-            manifest_sha256: sha256_hex(&git_bytes(&source, &["ls-files", "-s"])?),
-            license_sha256: sha256_hex(
-                &fs::read(source.join("LICENSE")).map_err(|_| "llama.cpp LICENSE is unreadable")?,
-            ),
-        })
-    })();
+    let facts = collect_llama_source_facts(workspace, &source);
     let Ok(facts) = facts else {
         eprintln!("failed to collect the pinned llama.cpp source identity");
         return ExitCode::FAILURE;
@@ -100,6 +97,194 @@ fn verify_llama_source() -> ExitCode {
     }
 }
 
+fn workspace() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask is directly below the workspace root")
+}
+
+fn collect_llama_source_facts(
+    workspace: &Path,
+    source: &Path,
+) -> Result<LlamaSourceFacts, &'static str> {
+    Ok(LlamaSourceFacts {
+        url: git_text(
+            workspace,
+            &[
+                "config",
+                "--file",
+                ".gitmodules",
+                "--get",
+                LLAMA_SUBMODULE_KEY,
+            ],
+        )?,
+        head: git_text(source, &["rev-parse", "HEAD"])?,
+        tree: git_text(source, &["rev-parse", "HEAD^{tree}"])?,
+        status: git_text(
+            source,
+            &["status", "--porcelain=v1", "--untracked-files=all"],
+        )?,
+        manifest_sha256: sha256_hex(&git_bytes(source, &["ls-files", "-s"])?),
+        license_sha256: sha256_hex(
+            &fs::read(source.join("LICENSE")).map_err(|_| "llama.cpp LICENSE is unreadable")?,
+        ),
+    })
+}
+
+fn verify_llama_candidate() -> ExitCode {
+    let workspace = workspace();
+    let source = workspace.join(LLAMA_SUBMODULE_PATH);
+    let Ok(source_metadata) = fs::symlink_metadata(&source) else {
+        eprintln!("llama.cpp candidate baseline is missing");
+        return ExitCode::FAILURE;
+    };
+    if !source_metadata.is_dir() || source_metadata.file_type().is_symlink() {
+        eprintln!("llama.cpp candidate baseline is not a real directory");
+        return ExitCode::FAILURE;
+    }
+    let source_facts = collect_llama_source_facts(workspace, &source)
+        .and_then(|facts| analyze_llama_source_facts(&facts));
+    if let Err(reason) = source_facts {
+        eprintln!("llama.cpp candidate baseline verification failed: {reason}");
+        return ExitCode::FAILURE;
+    }
+
+    let patch = workspace.join(LLAMA_CANDIDATE_PATCH_PATH);
+    let Ok(patch_metadata) = fs::symlink_metadata(&patch) else {
+        eprintln!("llama.cpp candidate correction is missing");
+        return ExitCode::FAILURE;
+    };
+    if !patch_metadata.is_file() || patch_metadata.file_type().is_symlink() {
+        eprintln!("llama.cpp candidate correction is not a real file");
+        return ExitCode::FAILURE;
+    }
+    let Ok(patch_bytes) = fs::read(&patch) else {
+        eprintln!("llama.cpp candidate correction is unreadable");
+        return ExitCode::FAILURE;
+    };
+    if sha256_hex(&patch_bytes) != LLAMA_CANDIDATE_PATCH_SHA256 {
+        eprintln!("llama.cpp candidate correction digest is unexpected");
+        return ExitCode::FAILURE;
+    }
+    let worktree_path = env::temp_dir().join(format!(
+        "inferspec-llama-candidate-verify-{}",
+        std::process::id()
+    ));
+    let worktree = match CandidateWorktree::create(&source, &worktree_path) {
+        Ok(worktree) => worktree,
+        Err(reason) => {
+            eprintln!("llama.cpp candidate worktree failed: {reason}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let facts = (|| {
+        git_apply(&worktree.path, &patch, true)?;
+        git_apply(&worktree.path, &patch, false)?;
+        let diff = git_bytes(
+            &worktree.path,
+            &["diff", "--unified=0", "--", "ggml/src/ggml.c"],
+        )?;
+        Ok::<_, &'static str>(LlamaCandidateFacts {
+            patch_sha256: sha256_hex(&patch_bytes),
+            status: git_text(
+                &worktree.path,
+                &["status", "--porcelain=v1", "--untracked-files=all"],
+            )?,
+            changed_files: git_text(&worktree.path, &["diff", "--name-only"])?,
+            diff_sha256: sha256_hex(&diff),
+            effective_ggml_c_sha256: sha256_hex(
+                &fs::read(worktree.path.join("ggml/src/ggml.c"))
+                    .map_err(|_| "corrected ggml.c is unreadable")?,
+            ),
+        })
+    })();
+    drop(worktree);
+
+    let Ok(facts) = facts else {
+        eprintln!("failed to construct the llama.cpp candidate source identity");
+        return ExitCode::FAILURE;
+    };
+    match analyze_llama_candidate_facts(&facts) {
+        Ok(()) => {
+            println!("llama.cpp candidate source identity is exact and reproducible");
+            ExitCode::SUCCESS
+        }
+        Err(reason) => {
+            eprintln!("llama.cpp candidate verification failed: {reason}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+impl CandidateWorktree {
+    fn create(repository: &Path, path: &Path) -> Result<Self, &'static str> {
+        let _ = git_command()
+            .current_dir(repository)
+            .args(["worktree", "prune"])
+            .output();
+        let _ = git_command()
+            .current_dir(repository)
+            .args(["worktree", "remove", "--force"])
+            .arg(path)
+            .output();
+        if let Ok(metadata) = fs::symlink_metadata(path) {
+            if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                return Err("stale worktree path is not a real directory");
+            }
+            fs::remove_dir_all(path).map_err(|_| "stale worktree could not be removed")?;
+        }
+        let output = git_command()
+            .args(["-c", "core.autocrlf=false", "-c", "core.eol=lf"])
+            .current_dir(repository)
+            .args(["worktree", "add", "--detach"])
+            .arg(path)
+            .arg(LLAMA_SOURCE_HEAD)
+            .output()
+            .map_err(|_| "git could not create a candidate worktree")?;
+        if !output.status.success() {
+            return Err("git rejected the candidate worktree");
+        }
+        Ok(Self {
+            repository: repository.to_path_buf(),
+            path: path.to_path_buf(),
+        })
+    }
+}
+
+impl Drop for CandidateWorktree {
+    fn drop(&mut self) {
+        let _ = git_command()
+            .current_dir(&self.repository)
+            .args(["worktree", "remove", "--force"])
+            .arg(&self.path)
+            .output();
+        let _ = git_command()
+            .current_dir(&self.repository)
+            .args(["worktree", "prune"])
+            .output();
+    }
+}
+
+fn git_apply(current_dir: &Path, patch: &Path, check: bool) -> Result<(), &'static str> {
+    let mut command = git_command();
+    command
+        .current_dir(current_dir)
+        .args(["apply", "--unidiff-zero"]);
+    if check {
+        command.arg("--check");
+    }
+    let output = command
+        .arg(patch)
+        .output()
+        .map_err(|_| "git could not apply the candidate correction")?;
+    output
+        .status
+        .success()
+        .then_some(())
+        .ok_or("git rejected the candidate correction")
+}
+
 fn git_text(current_dir: &Path, arguments: &[&str]) -> Result<String, &'static str> {
     let bytes = git_bytes(current_dir, arguments)?;
     let value = String::from_utf8(bytes).map_err(|_| "git returned non-UTF-8 identity data")?;
@@ -107,7 +292,7 @@ fn git_text(current_dir: &Path, arguments: &[&str]) -> Result<String, &'static s
 }
 
 fn git_bytes(current_dir: &Path, arguments: &[&str]) -> Result<Vec<u8>, &'static str> {
-    let output = Command::new("git")
+    let output = git_command()
         .current_dir(current_dir)
         .args(arguments)
         .output()
@@ -117,6 +302,16 @@ fn git_bytes(current_dir: &Path, arguments: &[&str]) -> Result<Vec<u8>, &'static
         .success()
         .then_some(output.stdout)
         .ok_or("git rejected the source query")
+}
+
+fn git_command() -> Command {
+    let mut command = Command::new("git");
+    for (key, _) in env::vars_os() {
+        if key.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(key);
+        }
+    }
+    command
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -146,6 +341,25 @@ fn analyze_llama_source_facts(facts: &LlamaSourceFacts) -> Result<(), &'static s
     }
     if facts.license_sha256 != LLAMA_LICENSE_SHA256 {
         return Err("unexpected LICENSE");
+    }
+    Ok(())
+}
+
+fn analyze_llama_candidate_facts(facts: &LlamaCandidateFacts) -> Result<(), &'static str> {
+    if facts.patch_sha256 != LLAMA_CANDIDATE_PATCH_SHA256 {
+        return Err("unexpected correction digest");
+    }
+    if facts.status != " M ggml/src/ggml.c" {
+        return Err("unexpected effective-source status");
+    }
+    if facts.changed_files != LLAMA_CANDIDATE_CHANGED_FILES {
+        return Err("unexpected effective-source changed-file set");
+    }
+    if facts.diff_sha256 != LLAMA_CANDIDATE_PATCH_SHA256 {
+        return Err("effective diff differs from the reviewed correction");
+    }
+    if facts.effective_ggml_c_sha256 != LLAMA_CANDIDATE_GGML_C_SHA256 {
+        return Err("unexpected corrected ggml.c digest");
     }
     Ok(())
 }
@@ -260,8 +474,8 @@ fn analyze_candle_features(tree: &str) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use super::{
-        LlamaSourceFacts, analyze_candle_features, analyze_llama_source_facts,
-        analyze_reference_libm_features,
+        LlamaCandidateFacts, LlamaSourceFacts, analyze_candle_features,
+        analyze_llama_candidate_facts, analyze_llama_source_facts, analyze_reference_libm_features,
     };
 
     fn exact_llama_source() -> LlamaSourceFacts {
@@ -274,6 +488,19 @@ mod tests {
                 .to_owned(),
             license_sha256: "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
                 .to_owned(),
+        }
+    }
+
+    fn exact_llama_candidate() -> LlamaCandidateFacts {
+        LlamaCandidateFacts {
+            patch_sha256: "4ae1693819d6289736fba6512f40742c6c4e48e63d29219ae31fcfcafff94dba"
+                .to_owned(),
+            status: " M ggml/src/ggml.c".to_owned(),
+            changed_files: "ggml/src/ggml.c".to_owned(),
+            diff_sha256: "4ae1693819d6289736fba6512f40742c6c4e48e63d29219ae31fcfcafff94dba"
+                .to_owned(),
+            effective_ggml_c_sha256:
+                "f0e2091159b5d633d0ff7996cca929630bdd2572ed68126c879c43e32d813f8d".to_owned(),
         }
     }
 
@@ -293,6 +520,27 @@ mod tests {
                 _ => unreachable!(),
             }
             assert!(analyze_llama_source_facts(&facts).is_err(), "field {field}");
+        }
+    }
+
+    #[test]
+    fn accepts_only_the_exact_candidate_source_identity() {
+        assert!(analyze_llama_candidate_facts(&exact_llama_candidate()).is_ok());
+
+        for field in 0..5 {
+            let mut facts = exact_llama_candidate();
+            match field {
+                0 => facts.patch_sha256.replace_range(..1, "0"),
+                1 => facts.status.push_str("\n?? unexpected"),
+                2 => facts.changed_files.push_str("\nggml/src/other.c"),
+                3 => facts.diff_sha256.replace_range(..1, "0"),
+                4 => facts.effective_ggml_c_sha256.replace_range(..1, "0"),
+                _ => unreachable!(),
+            }
+            assert!(
+                analyze_llama_candidate_facts(&facts).is_err(),
+                "field {field}"
+            );
         }
     }
 

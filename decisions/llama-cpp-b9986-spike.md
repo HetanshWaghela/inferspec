@@ -1,9 +1,10 @@
 # A3 llama.cpp b9986 proof spike
 
-- **Status:** `PAUSE` at A3-LLAMA-10 because stock upstream fails unsuppressed UBSan; see the
-  [`approved UBSan disposition`](llama-cpp-b9986-ubsan-review.md)
-- **Task ID:** `A3-LLAMA-01`
-- **Decision:** Prove the neutral seams with pinned stock llama.cpp and separately identified graph instrumentation
+- **Status:** local `A3-LLAMA-10` validation complete for the separately identified private
+  candidate; configured remote portability jobs remain unexecuted
+- **Task ID:** `A3-LLAMA-01` through `A3-LLAMA-10`
+- **Decision:** Prove the neutral seams with a pinned b9986 baseline, the exact defined-arithmetic
+  correction, and separately identified graph instrumentation
 - **Current default:** Portable static CPU archives, one thread, f32 weights and KV, exact tiny proof envelope
 - **Owner:** InferSpec architect
 - **Date:** 2026-07-13
@@ -19,14 +20,16 @@ spike, and the architect-approved llama.cpp continuation recorded in
 `first-queue-engine-options.md`.
 
 Inputs: `spec/VERSION` v0, canonical fixture bundles, protocol v2, the F-08 runner, the F-09
-normalizer, the F-10 repeatability probe, and unmodified llama.cpp tag `b9986` at commit
+normalizer, the F-10 repeatability probe, untouched llama.cpp tag `b9986` at commit
 `91c631b21d6e5d09e9c6659efdf6baeef5a44ddb` with tree
-`17e857349a47a0010e494c4fb8cca692a68bd1e1`.
+`17e857349a47a0010e494c4fb8cca692a68bd1e1`, and the exact separately identified correction in
+[`llama-cpp-b9986-defined-arithmetic-candidate.md`](llama-cpp-b9986-defined-arithmetic-candidate.md).
 
 Single output: Two separately identified adapter executables built from one nested Cargo workspace:
 
-1. a stock CPU/f32 executable with no evaluation callback, emitting the required generated token
-   sequence and final evaluated logits as its only numerical observation family;
+1. an uninstrumented candidate CPU/f32 executable with no evaluation callback, emitting the
+   required generated token sequence and final evaluated logits as its only numerical observation
+   family;
 2. an instrumented CPU/f32 executable using the public `cb_eval` boundary, emitting final logits,
    and only the approved final-position Q, K, V, and final-norm observations after canonical
    normalization. It validates separately pinned prefill and decode graph signatures internally and
@@ -51,18 +54,20 @@ Expected evidence:
 - the Rust exporter produces byte-identical GGUF and provenance records twice from one fixture;
 - a logically independent parser proves exact metadata, tensor inventory, shapes, offsets, source
   correspondence, Q/K permutation, digest, and file length before llama.cpp is invoked;
-- the pinned stock loader accepts the generated artifact with tensor checking enabled;
-- stock and instrumented handshakes truthfully declare distinct implementation and evaluator
+- the pinned candidate loader accepts the generated artifact with tensor checking enabled;
+- uninstrumented and instrumented handshakes truthfully declare distinct implementation and evaluator
   identities and exact capabilities;
 - prefill and cached token-at-a-time decode preserve R7 committed/pending semantics;
 - direct ascending-token strict-greater greedy selection preserves the lowest-ID exact tie rule;
-- three fresh stock subprocesses and three fresh instrumented subprocesses are bitwise repeatable
+- three fresh uninstrumented subprocesses and three fresh instrumented subprocesses are bitwise repeatable
   within their respective recorded execution contexts;
-- stock and instrumented final logits match bitwise as an instrumentation-sensitivity check only;
+- uninstrumented and instrumented final logits match bitwise as an instrumentation-sensitivity
+  check only;
 - graph nodes are selected by ordered signature, operation, dtype, and shape, never name alone;
 - Q/K callback coordinates are inverse-permuted to canonical half-split order, while V is not;
 - public runtime queries prove the pinned padded context, batch, microbatch, sequence, and thread
-  values; bridge parameter captures prove submitted f32 K/V, disabled flash/offload, and null stock
+  values; bridge parameter captures prove submitted f32 K/V, disabled flash/offload, and null
+  uninstrumented
   callback values; backend queries prove one CPU device, no GPU offload, and no RPC support;
 - build inspection proves static llama/ggml archives with the reviewed portable CPU flags and no
   linked accelerator, BLAS, OpenMP, RPC, or server dependency;
@@ -70,9 +75,11 @@ Expected evidence:
 - Linux sanitizer coverage exercises the writer, parser, C++ bridge, loader, decode, callback, and
   cleanup paths.
 
-The primary behavioral command is necessary but not sufficient. Completion also requires every
-format, clippy, warnings-denied documentation, dependency-policy, native cache/source/symbol,
-sanitizer, clean recursive-checkout, and Linux/macOS/Windows execution gate in this contract.
+The primary behavioral command is necessary but not sufficient. Local completion also requires
+every format, clippy, warnings-denied documentation, dependency-policy, native
+cache/source/symbol, sanitizer, clean recursive-checkout, and available host execution gate in
+this contract. Configured remote macOS and Windows jobs remain required portability evidence before
+promotion if this branch is pushed with explicit permission.
 
 Do not:
 
@@ -93,10 +100,10 @@ Do not:
 - broaden the exact tiny proof envelope before measured resource evidence is reviewed;
 - begin campaigns, reduction, later Gate A work, or Phases B-E.
 
-Rollback path: Revert the task commits, nested generated lockfile, upstream gitlink, workspace
-exclusion, and CI jobs. Retain the review evidence if the pinned source cannot remain stock,
-portable, repeatable, or safely bounded. Return `PAUSE` or `PIVOT`; never repair disagreement with a
-tolerance or an engine switch inside this task.
+Rollback path: Revert the task commits, nested generated lockfile, upstream gitlink, correction,
+workspace exclusion, and CI jobs. Retain the review evidence if the pinned baseline or separately
+identified candidate cannot remain exact, portable, repeatable, or safely bounded. Return `PAUSE`
+or `PIVOT`; never repair disagreement with a tolerance or an engine switch inside this task.
 
 ## Exact initial capability envelope
 
@@ -231,7 +238,7 @@ reversed logical dimensions expected by ggml. Tensor names map exactly:
 | `model.norm.weight` | `output_norm.weight` |
 | `lm_head.weight` | `output.weight` |
 
-Tied embeddings omit `output.weight`; pinned stock llama.cpp aliases the token embedding. Untied
+Tied embeddings omit `output.weight`; the pinned candidate aliases the token embedding. Untied
 embeddings require it.
 
 For Q and K only, each even head dimension `D = 2M` maps canonical half-split rows to llama.cpp
@@ -450,8 +457,9 @@ not a user-identity, keychain, inherited-authority, or filesystem credential san
 The runner remains process/resource containment, not a network or filesystem sandbox.
 
 In b9986, `GGML_BACKEND_DL=OFF` controls backend construction but does not remove the public dynamic
-loader implementation from the static source archive. A source patch would invalidate the required
-unmodified stock identity, so this spike does not patch it. Instead, acceptance proves:
+loader implementation from the static source archive. The graph-size correction therefore carries
+its exact digest and a distinct non-stock source identity. It does not change or remove the dynamic
+loader implementation. Acceptance proves:
 
 - `GGML_BACKEND_PATH` and platform loader variables are absent;
 - the private working directory starts with only the verified fixture and controlled blob area;
@@ -487,12 +495,12 @@ Failure ownership is frozen in this order:
 4. source inventory, length, digest, finiteness, or fixture identity: `InvalidFixture`;
 5. exporter/write failure after an admitted verified fixture: `Internal`;
 6. independent GGUF or provenance disagreement: `Internal`, with no native loader call;
-7. stock loader, context, decode, logits, or control failure: `Internal`;
+7. uninstrumented loader, context, decode, logits, or control failure: `Internal`;
 8. callback signature/copy/normalization failure: instrumented `Internal` only;
-9. unequal stock/instrumented logits: `INSTRUMENTATION_SENSITIVE` and immediate review.
+9. unequal uninstrumented/instrumented logits: `INSTRUMENTATION_SENSITIVE` and immediate review.
 
 Items 1 through 8 use existing protocol `AdapterErrorCode` values. Item 9 is a runner/evidence
-verdict produced only after separately successful stock and instrumented runs. It is never an
+verdict produced only after separately successful uninstrumented and instrumented runs. It is never an
 adapter terminal event or protocol error code.
 
 ## Acceptance coverage before implementation
@@ -512,12 +520,12 @@ behavior is implemented. The suite includes:
   f32-representability, signed-token, position, and arithmetic boundary;
 - FFI null, length, conversion, forced-exception, callback-failure, repeated-create/free, and
   cleanup paths without unwinding across the ABI;
-- stock prefill, `P=1,N=1`, `P=1,N=2`, multi-token prompt/decode, GQA, nonzero RoPE, tied/untied
+- uninstrumented prefill, `P=1,N=1`, `P=1,N=2`, multi-token prompt/decode, GQA, nonzero RoPE, tied/untied
   output, exact tie, output-head causality, logit length/finiteness/widening, and no-callback cases;
 - pinned prefill/decode graph signatures, duplicate-name disambiguation, exact Q/K/V/final-norm
   shape and coordinate normalization, and missing/changed-signature rejection;
-- three-process stock and instrumented repeatability, exact stock/instrumented final-logit equality,
-  and instrumentation-sensitive classification;
+- three-process uninstrumented and instrumented repeatability, exact
+  uninstrumented/instrumented final-logit equality, and instrumentation-sensitive classification;
 - cache-variable, compiled-source, symbol, runtime-registry, linked-library, no-network-surface, and
   clean recursive-checkout checks;
 - separate Linux ASan and UBSan native builds with halt-on-first-error settings, instrumenting the
@@ -540,8 +548,8 @@ identities. Performance work may not silently change the portable proof path.
 ## Review and stop condition
 
 Stop immediately if the Rust writer and independent parser disagree, official mapping and Q/K
-tests disagree, stock or instrumented execution is not repeatable, stock and instrumented logits
-differ, runtime controls are not honored, any non-CPU or RPC capability appears, malformed derived
+tests disagree, uninstrumented or instrumented execution is not repeatable, their logits differ,
+runtime controls are not honored, any non-CPU or RPC capability appears, malformed derived
 bytes reach llama.cpp, or a clean recursive checkout needs undeclared state.
 
 When every check passes, create `decisions/llama-cpp-b9986-spike-evidence.md` with exact local,

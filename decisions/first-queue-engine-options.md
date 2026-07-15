@@ -1,6 +1,7 @@
 # First queue external-engine options
 
-- **Status:** Candle reviewed; architect approved the bounded llama.cpp b9986 spike
+- **Status:** Candle and the separately identified llama.cpp candidate are locally validated;
+  first queue promotion decision remains architect-owned
 - **Research snapshot:** 2026-07-13
 - **Decision owner:** InferSpec architect
 - **Governing plan:** `inferspec_final_flexible_plan.md`, first queue review after F-10
@@ -373,16 +374,17 @@ Recommendation: `CONTINUE`, with the following single bundled disposition for ar
 1. Run the Candle 0.11.0 CPU stock final-logit spike first. It has the smallest translation and
    artifact surface for proving the existing protocol, fixture, runner, normalization, and
    repeatability path end to end.
-2. Retain llama.cpp b9986 as the second adapter. Its independent C/C++ and GGML lineage provides
-   stronger diversity than replacing it with Transformers/PyTorch. Keep Transformers/PyTorch as a
-   diagnostic fallback if Candle visibility or llama.cpp integration friction blocks useful
-   localization.
+2. Retain the identified llama.cpp b9986 plus defined-arithmetic candidate as the recommended second
+   adapter direction. Its independent C/C++ and GGML lineage provides stronger diversity than
+   replacing it with Transformers/PyTorch. Keep Transformers/PyTorch as a diagnostic fallback if
+   Candle visibility or llama.cpp source maintenance blocks useful localization.
 3. Initially accept only v0 fixtures whose `rope_theta` and `rms_norm_epsilon` are exactly
    representable as f32. Return typed `UNSUPPORTED` for the rest. Do not round or change v0.
 4. Treat callbacks, hooks, or copied model code as separately identified instrumentation. Require
    a stock final-logit run before using instrumented evidence.
-5. Permit only InferSpec-generated, digest-verified GGUF with the pinned stock llama.cpp build.
-   Do not run arbitrary GGUF under F-08, which is containment rather than a security sandbox.
+5. Permit only InferSpec-generated, digest-verified GGUF with the exact candidate source identity.
+   Do not run arbitrary GGUF under F-08, which is containment rather than a security sandbox, and
+   never identify the corrected source as stock b9986.
 6. Require version, source commit, build configuration, compiler, binary digest, backend, CPU
    feature, and thread identity for the first adapter. Add an internal graph signature when the
    llama.cpp instrumented spike begins, not as a blocker for Candle stock execution.
@@ -406,17 +408,38 @@ llama.cpp then supplies the more independent execution path and richer dispatch 
   proofs. Stronger portable sandboxing is required before untrusted engine binaries or artifacts.
 - POSIX process-group descendants can escape with `setsid`, and the temporary quota is polled.
   Successful evidence records the actual containment mechanism so these limits are not hidden.
-- No external-engine path, repeatability envelope, platform drift, deterministic GGUF export, or
-  graph-signature mapping has yet been executed. Those are next-horizon measurements, not evidence
-  claimed by F-01 through F-10.
+- Candle and the llama.cpp candidate now exercise the external-engine, deterministic artifact,
+  subprocess, graph-signature, and repeatability paths. That evidence is proof-envelope evidence,
+  not a numerical cross-engine policy or a broader capability claim.
+- The llama.cpp correction is an InferSpec-maintained source delta until an equivalent reviewed
+  upstream commit is available. Its exact patch and effective-source digests are part of dispatch
+  identity and must change if the correction changes.
+- Local macOS arm64 and isolated Linux aarch64 runs are positive evidence. Configured remote Linux
+  x86_64, macOS, and Windows jobs have not executed because this branch has not been pushed. Windows
+  execution and cross-architecture drift therefore remain unverified.
+- Official Rust does not support UBSan instrumentation. The native C/C++ closure passes unsuppressed
+  UBSan, while the separate ASan job instruments the rebuilt Rust standard library, Rust code, and
+  native closure together. This boundary must not be overstated.
+- Numerical comparison policy remains intentionally unavailable. No green engine result authorizes
+  a tolerance, near-tie policy, cross-engine accusation, or change to profile v0.
 
 ## Smallest next human decision
 
 The original `CONTINUE` decision below has been exercised through the Candle review and the bounded
-llama.cpp spike. The next human decision is intentionally deferred: review an upstream commit that
-removes the recorded UBSan violation, then approve or reject that exact source pin. No engine
-integration choice, tolerance policy, external publication, arbitrary model-file support, broader
-Gate A work, or later phase is activated by the current pause.
+llama.cpp candidate spike. The smallest next decision is whether to promote the exact private
+candidate as the future independent second-adapter direction, contingent on green configured remote
+portability jobs and acceptance of the documented source-maintenance obligation, or to request a
+different second-adapter investigation.
+
+Recommendation: keep Candle as the first stock proof path and promote the exact llama.cpp candidate
+as the second-adapter direction after remote Linux x86_64, macOS, and Windows evidence is green.
+This combination has the strongest useful implementation diversity while retaining strict source,
+artifact, callback, graph, protocol, and numerical boundaries. Transformers/PyTorch remains the
+best diagnostic fallback, but its Python/runtime surface and closer mainstream framework lineage
+make it a weaker independent second oracle.
+
+This decision does not activate external-engine integration, numerical comparison policy, external
+publication, arbitrary model-file support, broader Gate A work, or any later phase.
 
 ## Architect disposition
 
@@ -447,25 +470,47 @@ required bounded-spike directions therefore includes a protocol v2 successor tha
 llama.cpp b9986 constraint vocabulary and leaves profile v0 mathematics and the complete frozen v1
 definition unchanged. There is no released or external v1 consumer.
 
+After the stock b9986 UBSan pause and a separate tradeoff review, the architect approved private
+validation of option 3 on 2026-07-15: an audited defined-arithmetic correction under a distinct
+source identity, with no suppression and no claim that corrected code is stock. That approval
+activates only `A3-LLAMA-10` validation and this queue review. It does not make the final engine
+promotion decision described above.
+
 ## A3 sanitizer checkpoint disposition
 
-- **Decision:** `PAUSE`
-- **Completed evidence:** Candle proof spike; llama.cpp `A3-LLAMA-01` through `A3-LLAMA-09`
-- **Incomplete task:** `A3-LLAMA-10`
-- **Reason:** the unmodified b9986 source executes nonzero pointer arithmetic from a null pointer in
-  `ggml_graph_nbytes`; a correctly linked, halt-on-first-error UBSan run detects it during stock
-  model construction
+- **Decision:** local candidate validation complete; queue promotion remains under review
+- **Completed evidence:** Candle proof spike; llama.cpp `A3-LLAMA-01` through `A3-LLAMA-10` on local
+  macOS arm64 and isolated Linux aarch64
+- **Stock result:** unmodified b9986 still executes nonzero pointer arithmetic from a null pointer in
+  `ggml_graph_nbytes` and remains a historical `PAUSE`
+- **Candidate result:** policy `b9986+inferspec.ggml-graph-size-defined-arithmetic.v1` replaces only
+  size-only null-pointer accumulation with checked integer arithmetic under a distinct identity
+- **Correction SHA-256:**
+  `4ae1693819d6289736fba6512f40742c6c4e48e63d29219ae31fcfcafff94dba`
+- **Effective `ggml/src/ggml.c` SHA-256:**
+  `f0e2091159b5d633d0ff7996cca929630bdd2572ed68126c879c43e32d813f8d`
+- **Scientific checkpoint:** 74 real-layout cases pass across alignment, bitset-word, hash-prime,
+  and default-graph-size boundaries; graph signatures are unchanged; three fresh processes per mode
+  are bitwise repeatable; uninstrumented and instrumented final logits are bitwise identical
+- **Sanitizers:** unsuppressed halt-on-first-error native UBSan and full Rust plus native ASan with
+  leak detection pass the complete Linux suite
+- **Containment:** the disconnected Cargo-offline Linux suite passes; peak RSS is 38,888 KiB, 14.8
+  percent of the 256 MiB review ceiling and 7.4 percent of the 512 MiB hard profile
 - **Upstream check:** official repository HEAD
   `f955e394bf94e01e5e36186d13c985727e5ef5b5` retains the same operation as of 2026-07-15; the two
   intervening commits are unrelated and no matching correction pull request was found
-- **Required next source action:** wait for and independently review an upstream correction or
-  candidate pin before changing the locked source identity
-- **Rejected for this commitment:** suppressing the check, patching while retaining stock identity,
-  or repinning only to make the gate green
+- **Remaining evidence:** configured remote Linux x86_64, macOS, and Windows jobs have not executed
+  because no push was authorized
+- **Rejected:** suppressing the check, patching while retaining stock identity, or repinning only to
+  make the gate green
 - **Not activated:** numerical cross-engine comparison, engine integration, later Gate A expansion,
   campaigns, or Phases B-E
 - **Owner:** InferSpec architect
 - **Date:** 2026-07-15
 
-The full reproduction, positive sanitizer and containment evidence, tradeoffs, and exact resume
-criteria are recorded in [`llama-cpp-b9986-ubsan-review.md`](llama-cpp-b9986-ubsan-review.md).
+The stock reproduction and tradeoffs are recorded in
+[`llama-cpp-b9986-ubsan-review.md`](llama-cpp-b9986-ubsan-review.md). The exact candidate semantics,
+identity, and acceptance matrix are recorded in
+[`llama-cpp-b9986-defined-arithmetic-candidate.md`](llama-cpp-b9986-defined-arithmetic-candidate.md).
+The executed validation is recorded in
+[`llama-cpp-b9986-spike-evidence.md`](llama-cpp-b9986-spike-evidence.md).

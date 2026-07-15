@@ -382,6 +382,26 @@ fn three_fresh_processes_per_mode_are_repeatable_and_instrumentation_neutral() {
         );
     }
 
+    for dispatch in [
+        &stock_identity.dispatch_json,
+        &instrumented_identity.dispatch_json,
+    ] {
+        let dispatch: serde_json::Value = serde_json::from_slice(dispatch).unwrap();
+        assert_eq!(dispatch["version"], 1);
+        assert_eq!(
+            dispatch["source_policy"],
+            "b9986+inferspec.ggml-graph-size-defined-arithmetic.v1"
+        );
+        assert_eq!(
+            dispatch["source_patch_sha256"],
+            "4ae1693819d6289736fba6512f40742c6c4e48e63d29219ae31fcfcafff94dba"
+        );
+        assert_eq!(
+            dispatch["effective_ggml_c_sha256"],
+            "f0e2091159b5d633d0ff7996cca929630bdd2572ed68126c879c43e32d813f8d"
+        );
+    }
+
     eprintln!(
         "environment_identity={}\nstock_dispatch_identity={}\n\
          instrumented_dispatch_identity={}\nenvironment_digest={}\n\

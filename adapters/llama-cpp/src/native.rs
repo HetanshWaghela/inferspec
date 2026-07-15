@@ -14,13 +14,13 @@ const SIGNATURE_BYTES: usize = 4 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub(crate) enum StockError {
-    #[error("unsupported stock llama.cpp capability")]
+    #[error("unsupported llama.cpp candidate capability")]
     Unsupported,
-    #[error("invalid derived stock llama.cpp artifact")]
+    #[error("invalid derived llama.cpp candidate artifact")]
     InvalidArtifact,
-    #[error("stock llama.cpp artifact I/O failed")]
+    #[error("llama.cpp candidate artifact I/O failed")]
     Io,
-    #[error("stock llama.cpp native execution failed")]
+    #[error("llama.cpp candidate native execution failed")]
     Native,
 }
 
@@ -487,6 +487,11 @@ fn model_load_count() -> u64 {
 }
 
 #[cfg(test)]
+fn graph_layout_probe(graph_size: usize, grads: bool) -> (BridgeStatus, usize, usize) {
+    ffi::graph_layout_probe(graph_size, grads)
+}
+
+#[cfg(test)]
 fn bridge_forced_exception_status() -> BridgeStatus {
     ffi::force_exception()
 }
@@ -812,6 +817,13 @@ mod ffi {
         #[cfg(test)]
         fn inferspec_llama_model_load_count() -> u64;
         #[cfg(test)]
+        fn inferspec_llama_graph_layout_probe(
+            graph_size: usize,
+            grads: u32,
+            overhead: *mut usize,
+            used: *mut usize,
+        ) -> i32;
+        #[cfg(test)]
         fn inferspec_llama_force_exception() -> i32;
         #[cfg(test)]
         fn inferspec_llama_set_instrumentation_fault(fault: u32);
@@ -836,6 +848,24 @@ mod ffi {
     #[cfg(test)]
     pub(super) fn model_load_count() -> u64 {
         unsafe { inferspec_llama_model_load_count() }
+    }
+
+    #[cfg(test)]
+    pub(super) fn graph_layout_probe(
+        graph_size: usize,
+        grads: bool,
+    ) -> (BridgeStatus, usize, usize) {
+        let mut overhead = 0;
+        let mut used = 0;
+        let status = unsafe {
+            inferspec_llama_graph_layout_probe(
+                graph_size,
+                u32::from(grads),
+                &raw mut overhead,
+                &raw mut used,
+            )
+        };
+        (BridgeStatus(status), overhead, used)
     }
 
     #[cfg(test)]

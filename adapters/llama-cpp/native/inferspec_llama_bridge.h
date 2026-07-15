@@ -1,6 +1,7 @@
 #ifndef INFERSPEC_LLAMA_BRIDGE_H
 #define INFERSPEC_LLAMA_BRIDGE_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -143,6 +144,12 @@ int32_t inferspec_llama_instrumented_run(
     struct inferspec_llama_instrumented_output * output);
 
 uint64_t inferspec_llama_model_load_count(void);
+
+int32_t inferspec_llama_graph_layout_probe(
+    size_t graph_size,
+    uint32_t grads,
+    size_t * overhead,
+    size_t * used);
 
 int32_t inferspec_llama_force_exception(void);
 

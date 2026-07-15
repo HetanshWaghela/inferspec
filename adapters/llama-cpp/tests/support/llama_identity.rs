@@ -42,6 +42,10 @@ struct DispatchIdentity {
     llama_tree: String,
     source_manifest_sha256: String,
     license_sha256: String,
+    source_policy: String,
+    source_patch_sha256: String,
+    effective_ggml_c_sha256: String,
+    effective_source_changed_files: String,
     cmake_version: String,
     cmake_generator: String,
     ninja_version: String,
@@ -116,7 +120,7 @@ fn build_identity(mode: ExecutionModeIdentity) -> IdentityEvidence {
     let native = native_build_evidence();
     let (mode_name, adapter_id, evaluator_id, executable, graph_signatures) = match mode {
         ExecutionModeIdentity::Stock => (
-            "stock",
+            "uninstrumented",
             STOCK_ADAPTER_ID,
             STOCK_EVALUATOR_ID,
             PathBuf::from(env!("CARGO_BIN_EXE_inferspec-llama-cpp-stock")),
@@ -137,7 +141,7 @@ fn build_identity(mode: ExecutionModeIdentity) -> IdentityEvidence {
     let executable_bytes = fs::read(&executable).expect("adapter binary is readable");
     let dispatch = DispatchIdentity {
         schema: "inferspec.llama-cpp-dispatch".to_owned(),
-        version: 0,
+        version: 1,
         mode: mode_name.to_owned(),
         adapter_id: adapter_id.to_owned(),
         evaluator_id: evaluator_id.to_owned(),
@@ -146,6 +150,10 @@ fn build_identity(mode: ExecutionModeIdentity) -> IdentityEvidence {
         llama_tree: native.source_tree().to_owned(),
         source_manifest_sha256: native.source_manifest_sha256().to_owned(),
         license_sha256: native.license_sha256().to_owned(),
+        source_policy: native.source_policy().to_owned(),
+        source_patch_sha256: native.source_patch_sha256().to_owned(),
+        effective_ggml_c_sha256: native.effective_ggml_c_sha256().to_owned(),
+        effective_source_changed_files: native.effective_source_changed_files().to_owned(),
         cmake_version: native.cmake_version().to_owned(),
         cmake_generator: native.generator().to_owned(),
         ninja_version: native.ninja_version().to_owned(),
@@ -199,6 +207,7 @@ fn adapter_source_digest() -> BlobDigest {
         include_bytes!("../../Cargo.toml").as_slice(),
         include_bytes!("../../Cargo.lock").as_slice(),
         include_bytes!("../../build.rs").as_slice(),
+        include_bytes!("../../patches/ggml-graph-size-defined-arithmetic.patch").as_slice(),
         include_bytes!("../../native/inferspec_llama_bridge.h").as_slice(),
         include_bytes!("../../native/inferspec_llama_bridge.cpp").as_slice(),
         include_bytes!("../../src/gguf.rs").as_slice(),

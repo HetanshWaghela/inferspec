@@ -29,6 +29,30 @@ impl NativeBuildEvidence {
         LICENSE_SHA256
     }
 
+    /// Returns the exact non-stock effective-source policy identifier.
+    #[must_use]
+    pub const fn source_policy(self) -> &'static str {
+        SOURCE_POLICY
+    }
+
+    /// Returns the SHA-256 digest of the reviewed source correction.
+    #[must_use]
+    pub const fn source_patch_sha256(self) -> &'static str {
+        SOURCE_PATCH_SHA256
+    }
+
+    /// Returns the SHA-256 digest of the corrected effective `ggml.c`.
+    #[must_use]
+    pub const fn effective_ggml_c_sha256(self) -> &'static str {
+        EFFECTIVE_GGML_C_SHA256
+    }
+
+    /// Returns the newline-delimited effective-source changed-file set.
+    #[must_use]
+    pub const fn effective_source_changed_files(self) -> &'static str {
+        EFFECTIVE_SOURCE_CHANGED_FILES
+    }
+
     /// Returns the frozen upstream build number.
     #[must_use]
     pub const fn build_number(self) -> u32 {

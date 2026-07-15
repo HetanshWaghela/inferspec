@@ -1,0 +1,49 @@
+diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
+index 5d8804991..269889a4f 100644
+--- a/ggml/src/ggml.c
++++ b/ggml/src/ggml.c
+@@ -7163,0 +7164,14 @@ static void * incr_ptr_aligned(void ** p, size_t size, size_t align) {
++static size_t ggml_graph_size_mul(size_t lhs, size_t rhs) {
++    GGML_ASSERT(lhs == 0 || rhs <= SIZE_MAX / lhs);
++    return lhs * rhs;
++}
++
++static void incr_size_aligned(size_t * offset, size_t size, size_t align) {
++    GGML_ASSERT(align != 0 && (align & (align - 1)) == 0);
++    GGML_ASSERT(*offset <= SIZE_MAX - (align - 1));
++
++    const size_t aligned = GGML_PAD(*offset, align);
++    GGML_ASSERT(size <= SIZE_MAX - aligned);
++    *offset = aligned + size;
++}
++
+@@ -7165,7 +7179,9 @@ static size_t ggml_graph_nbytes(size_t size, bool grads) {
+-    size_t hash_size = ggml_hash_size(size * 2);
+-    void * p = 0;
+-    incr_ptr_aligned(&p, sizeof(struct ggml_cgraph), 1);
+-    incr_ptr_aligned(&p, size * sizeof(struct ggml_tensor *), sizeof(struct ggml_tensor *)); // nodes
+-    incr_ptr_aligned(&p, size * sizeof(struct ggml_tensor *), sizeof(struct ggml_tensor *)); // leafs
+-    incr_ptr_aligned(&p, hash_size * sizeof(int32_t), sizeof(int32_t)); // use_counts
+-    incr_ptr_aligned(&p, hash_size * sizeof(struct ggml_tensor *), sizeof(struct ggml_tensor *)); // hash keys
++    const size_t hash_size = ggml_hash_size(ggml_graph_size_mul(size, 2));
++    const size_t bitset_size = hash_size / (BITSET_MASK + 1) + (hash_size % (BITSET_MASK + 1) != 0);
++
++    size_t offset = 0;
++    incr_size_aligned(&offset, sizeof(struct ggml_cgraph), 1);
++    incr_size_aligned(&offset, ggml_graph_size_mul(size, sizeof(struct ggml_tensor *)), sizeof(struct ggml_tensor *)); // nodes
++    incr_size_aligned(&offset, ggml_graph_size_mul(size, sizeof(struct ggml_tensor *)), sizeof(struct ggml_tensor *)); // leafs
++    incr_size_aligned(&offset, ggml_graph_size_mul(hash_size, sizeof(int32_t)), sizeof(int32_t)); // use_counts
++    incr_size_aligned(&offset, ggml_graph_size_mul(hash_size, sizeof(struct ggml_tensor *)), sizeof(struct ggml_tensor *)); // hash keys
+@@ -7173,2 +7189,2 @@ static size_t ggml_graph_nbytes(size_t size, bool grads) {
+-        incr_ptr_aligned(&p, hash_size * sizeof(struct ggml_tensor *), sizeof(struct ggml_tensor *)); // grads
+-        incr_ptr_aligned(&p, hash_size * sizeof(struct ggml_tensor *), sizeof(struct ggml_tensor *)); // grad_accs
++        incr_size_aligned(&offset, ggml_graph_size_mul(hash_size, sizeof(struct ggml_tensor *)), sizeof(struct ggml_tensor *)); // grads
++        incr_size_aligned(&offset, ggml_graph_size_mul(hash_size, sizeof(struct ggml_tensor *)), sizeof(struct ggml_tensor *)); // grad_accs
+@@ -7176 +7192 @@ static size_t ggml_graph_nbytes(size_t size, bool grads) {
+-    incr_ptr_aligned(&p, ggml_bitset_size(hash_size) * sizeof(ggml_bitset_t), sizeof(ggml_bitset_t));
++    incr_size_aligned(&offset, ggml_graph_size_mul(bitset_size, sizeof(ggml_bitset_t)), sizeof(ggml_bitset_t));
+@@ -7178,2 +7194,2 @@ static size_t ggml_graph_nbytes(size_t size, bool grads) {
+-    size_t nbytes = (size_t) p;
+-    return nbytes;
++    GGML_ASSERT(offset <= SIZE_MAX - (GGML_MEM_ALIGN - 1) - GGML_OBJECT_SIZE);
++    return offset;

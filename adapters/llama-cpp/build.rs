@@ -15,7 +15,20 @@ const SOURCE_TREE: &str = "17e857349a47a0010e494c4fb8cca692a68bd1e1";
 const SOURCE_MANIFEST_SHA256: &str =
     "4b13a1844c322b6caf275dfc31e4e8b69407796956bea662bfe1110e882142d1";
 const LICENSE_SHA256: &str = "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d";
+const SOURCE_POLICY: &str = "b9986+inferspec.ggml-graph-size-defined-arithmetic.v1";
+const SOURCE_PATCH_SHA256: &str =
+    "4ae1693819d6289736fba6512f40742c6c4e48e63d29219ae31fcfcafff94dba";
+const EFFECTIVE_GGML_C_SHA256: &str =
+    "f0e2091159b5d633d0ff7996cca929630bdd2572ed68126c879c43e32d813f8d";
+const EFFECTIVE_SOURCE_CHANGED_FILES: &str = "ggml/src/ggml.c\n";
+const SOURCE_PATCH: &str = "patches/ggml-graph-size-defined-arithmetic.patch";
 const GENERATOR: &str = "Ninja";
+
+struct EffectiveSource {
+    repository: PathBuf,
+    path: PathBuf,
+    active: bool,
+}
 
 struct BridgeEvidence {
     compile_units: usize,
@@ -48,7 +61,7 @@ const DEFINITIONS: &[(&str, &str)] = &[
     ("LLAMA_ALL_WARNINGS", "ON"),
     ("LLAMA_FATAL_WARNINGS", "ON"),
     ("LLAMA_BUILD_NUMBER", "9986"),
-    ("LLAMA_BUILD_COMMIT", SOURCE_COMMIT),
+    ("LLAMA_BUILD_COMMIT", SOURCE_POLICY),
     ("LLAMA_BUILD_MTMD", "OFF"),
     ("GGML_BUILD_TESTS", "OFF"),
     ("GGML_BUILD_EXAMPLES", "OFF"),
@@ -104,6 +117,10 @@ const X86_DEFINITIONS: &[(&str, &str)] = &[
     ("GGML_AMX_BF16", "OFF"),
 ];
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the native proof build keeps its ordered audit and evidence pipeline linear"
+)]
 fn main() {
     emit_rerun_policy();
     reject_ambient_overrides();
@@ -117,6 +134,7 @@ fn main() {
 
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest dir"));
     let source = manifest_dir.join("vendor/llama.cpp");
+    let source_patch = manifest_dir.join(SOURCE_PATCH);
     verify_source(&source);
     for git_file in ["HEAD", "index", "packed-refs"] {
         let path = git(source.as_path(), &["rev-parse", "--git-path", git_file]);
@@ -124,6 +142,11 @@ fn main() {
     }
 
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    let mut effective_source = EffectiveSource::create(
+        &source,
+        &source_patch,
+        &out_dir.join("llama-effective-source"),
+    );
     let build_dir = out_dir.join("llama-build");
     if build_dir.exists() {
         fs::remove_dir_all(&build_dir).expect("remove stale native build directory");
@@ -135,7 +158,7 @@ fn main() {
     definitions.extend_from_slice(X86_DEFINITIONS);
     definitions.extend_from_slice(sanitizer_definitions(sanitizer));
 
-    configure(&source, &build_dir, &definitions);
+    configure(effective_source.path(), &build_dir, &definitions);
     build(&build_dir);
     let cache_path = build_dir.join("CMakeCache.txt");
     let commands_path = build_dir.join("compile_commands.json");
@@ -148,15 +171,15 @@ fn main() {
     );
     let commands = fs::read_to_string(&commands_path).expect("read compile commands");
     let (compile_units, compiled_source_manifest_sha256) =
-        audit_compile_commands(&commands, &source, &build_dir, sanitizer);
+        audit_compile_commands(&commands, effective_source.path(), &build_dir, sanitizer);
     let archive_manifest = audit_static_archives(&build_dir, &target);
     let static_archives = archive_manifest.lines().count();
     let archive_manifest_sha256 = sha256(archive_manifest.as_bytes());
     let compiler_manifest = compiler_manifest(&build_dir);
     let bridge = compile_bridge(&manifest_dir, &out_dir, &build_dir, &target, sanitizer);
 
-    let cache_digest = normalized_blake3(&cache, &source, &build_dir);
-    let commands_digest = normalized_json_blake3(&commands, &source, &build_dir);
+    let cache_digest = normalized_blake3(&cache, effective_source.path(), &build_dir);
+    let commands_digest = normalized_json_blake3(&commands, effective_source.path(), &build_dir);
     let cmake_version = output_text(command("cmake").arg("--version"), "cmake version");
     let cmake_version = cmake_version.lines().next().expect("cmake version line");
     let ninja_version = output_text(command("ninja").arg("--version"), "ninja version");
@@ -166,6 +189,10 @@ fn main() {
          pub(super) const SOURCE_TREE: &str = {SOURCE_TREE:?};\n\
          pub(super) const SOURCE_MANIFEST_SHA256: &str = {SOURCE_MANIFEST_SHA256:?};\n\
          pub(super) const LICENSE_SHA256: &str = {LICENSE_SHA256:?};\n\
+         pub(super) const SOURCE_POLICY: &str = {SOURCE_POLICY:?};\n\
+         pub(super) const SOURCE_PATCH_SHA256: &str = {SOURCE_PATCH_SHA256:?};\n\
+         pub(super) const EFFECTIVE_GGML_C_SHA256: &str = {EFFECTIVE_GGML_C_SHA256:?};\n\
+         pub(super) const EFFECTIVE_SOURCE_CHANGED_FILES: &str = {EFFECTIVE_SOURCE_CHANGED_FILES:?};\n\
          pub(super) const BUILD_NUMBER: u32 = 9986;\n\
          pub(super) const CONFIGURATION: &str = \"Release\";\n\
          pub(super) const SANITIZER: &str = {sanitizer:?};\n\
@@ -200,6 +227,176 @@ fn main() {
     );
     fs::write(out_dir.join("native_build_evidence.rs"), generated)
         .expect("write native build evidence");
+    effective_source.remove();
+    verify_source(&source);
+}
+
+impl EffectiveSource {
+    fn create(repository: &Path, patch_path: &Path, effective_path: &Path) -> Self {
+        let patch_metadata =
+            fs::symlink_metadata(patch_path).expect("candidate source patch metadata is readable");
+        assert!(
+            patch_metadata.is_file() && !patch_metadata.file_type().is_symlink(),
+            "candidate source patch is not a real file"
+        );
+        let patch_bytes = fs::read(patch_path).expect("read candidate source patch");
+        assert_eq!(
+            sha256(&patch_bytes),
+            SOURCE_PATCH_SHA256,
+            "wrong candidate source patch"
+        );
+
+        prune_worktrees(repository);
+        remove_registered_worktree(repository, effective_path);
+        if let Ok(metadata) = fs::symlink_metadata(effective_path) {
+            assert!(
+                metadata.is_dir() && !metadata.file_type().is_symlink(),
+                "stale effective source is not a real directory"
+            );
+            fs::remove_dir_all(effective_path).expect("remove stale effective source directory");
+        }
+        let parent = effective_path
+            .parent()
+            .expect("effective source has a parent");
+        fs::create_dir_all(parent).expect("create effective source parent");
+
+        let mut add = git_command();
+        add.args(["-c", "core.autocrlf=false", "-c", "core.eol=lf"])
+            .arg("-C")
+            .arg(repository)
+            .args(["worktree", "add", "--detach"])
+            .arg(effective_path)
+            .arg(SOURCE_COMMIT);
+        output(&mut add, "create effective llama.cpp source");
+
+        let mut effective = Self {
+            repository: repository.to_path_buf(),
+            path: effective_path.to_path_buf(),
+            active: true,
+        };
+        effective.apply_and_verify(patch_path);
+        effective
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn apply_and_verify(&mut self, patch: &Path) {
+        let mut check = git_command();
+        check
+            .arg("-C")
+            .arg(&self.path)
+            .args(["apply", "--unidiff-zero", "--check"])
+            .arg(patch);
+        output(&mut check, "check candidate source patch");
+
+        let mut apply = git_command();
+        apply
+            .arg("-C")
+            .arg(&self.path)
+            .args(["apply", "--unidiff-zero"])
+            .arg(patch);
+        output(&mut apply, "apply candidate source patch");
+
+        let status = git(
+            &self.path,
+            &["status", "--porcelain=v1", "--untracked-files=all"],
+        );
+        assert_eq!(
+            status, " M ggml/src/ggml.c\n",
+            "unexpected effective source status"
+        );
+        let changed_files = git(&self.path, &["diff", "--name-only"]);
+        assert_eq!(
+            changed_files, EFFECTIVE_SOURCE_CHANGED_FILES,
+            "unexpected effective source changed-file set"
+        );
+        let diff = output(
+            git_command().arg("-C").arg(&self.path).args([
+                "diff",
+                "--unified=0",
+                "--",
+                "ggml/src/ggml.c",
+            ]),
+            "read effective source diff",
+        );
+        assert_eq!(
+            sha256(&diff.stdout),
+            SOURCE_PATCH_SHA256,
+            "effective source diff does not match the reviewed patch"
+        );
+        let ggml_c = fs::read(self.path.join("ggml/src/ggml.c"))
+            .expect("read corrected effective ggml source");
+        assert_eq!(
+            sha256(&ggml_c),
+            EFFECTIVE_GGML_C_SHA256,
+            "wrong corrected ggml source digest"
+        );
+
+        let mut diff_check = git_command();
+        diff_check
+            .arg("-C")
+            .arg(&self.path)
+            .args(["diff", "--check"]);
+        output(&mut diff_check, "check effective source diff");
+    }
+
+    fn remove(&mut self) {
+        if !self.active {
+            return;
+        }
+        let mut remove = git_command();
+        remove
+            .arg("-C")
+            .arg(&self.repository)
+            .args(["worktree", "remove", "--force"])
+            .arg(&self.path);
+        output(&mut remove, "remove effective llama.cpp source");
+        self.active = false;
+        prune_worktrees(&self.repository);
+    }
+}
+
+impl Drop for EffectiveSource {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        let removed = git_command()
+            .arg("-C")
+            .arg(&self.repository)
+            .args(["worktree", "remove", "--force"])
+            .arg(&self.path)
+            .output()
+            .is_ok_and(|output| output.status.success());
+        if !removed {
+            println!(
+                "cargo:warning=failed to clean disposable llama.cpp worktree {}",
+                self.path.display()
+            );
+        }
+        let _ = git_command()
+            .arg("-C")
+            .arg(&self.repository)
+            .args(["worktree", "prune"])
+            .output();
+    }
+}
+
+fn prune_worktrees(repository: &Path) {
+    let mut prune = git_command();
+    prune.arg("-C").arg(repository).args(["worktree", "prune"]);
+    output(&mut prune, "prune llama.cpp worktrees");
+}
+
+fn remove_registered_worktree(repository: &Path, path: &Path) {
+    let _ = git_command()
+        .arg("-C")
+        .arg(repository)
+        .args(["worktree", "remove", "--force"])
+        .arg(path)
+        .output();
 }
 
 fn sanitizer_definitions(sanitizer: &str) -> &'static [(&'static str, &'static str)] {
@@ -417,6 +614,7 @@ fn bridge_archive_path(out: &Path, target: &str) -> PathBuf {
 
 fn emit_rerun_policy() {
     println!("cargo:rerun-if-changed=vendor/llama.cpp");
+    println!("cargo:rerun-if-changed={SOURCE_PATCH}");
     println!("cargo:rerun-if-changed=native");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=INFERSPEC_LLAMA_SANITIZER");
@@ -503,6 +701,11 @@ fn reject_ambient_overrides() {
 }
 
 fn verify_source(source: &Path) {
+    let metadata = fs::symlink_metadata(source).expect("llama.cpp source metadata is readable");
+    assert!(
+        metadata.is_dir() && !metadata.file_type().is_symlink(),
+        "llama.cpp source is not a real directory"
+    );
     assert!(
         source.join("CMakeLists.txt").is_file(),
         "llama.cpp submodule is missing"

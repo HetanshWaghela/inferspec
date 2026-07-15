@@ -1,12 +1,22 @@
 # llama.cpp b9986 UBSan review
 
-- **Status:** `PAUSE` approved
+- **Status:** historical `PAUSE`; superseded only for the separately identified private candidate
 - **Task:** `A3-LLAMA-10`
 - **Source under test:** unmodified llama.cpp `b9986` at
   `91c631b21d6e5d09e9c6659efdf6baeef5a44ddb`
 - **Finding location:** `ggml/src/ggml.c:7160`, function `incr_ptr_aligned`
 - **Decision owner:** InferSpec architect
 - **Decision date:** 2026-07-15
+
+## Subsequent approved candidate
+
+After reviewing the options below, the architect later approved option 3 for private validation on
+2026-07-15. The exact correction, distinct source identity, frozen arithmetic semantics, acceptance
+matrix, and validation result are recorded in
+[`llama-cpp-b9986-defined-arithmetic-candidate.md`](llama-cpp-b9986-defined-arithmetic-candidate.md).
+This historical review remains authoritative for the behavior of untouched stock b9986 and for why
+a suppression was rejected. The later approval does not relabel corrected code as stock, alter the
+recorded finding, or authorize publication, an upstream issue, a pull request, or a remote push.
 
 ## Outcome
 
@@ -146,10 +156,10 @@ Do not globally disable `pointer-overflow`, use recover-and-continue mode, patch
 retaining the stock identity, skip model construction under UBSan, or claim GCC/another compiler's
 silence disproves the Clang report. Each would weaken or misstate the evidence.
 
-## Approved disposition
+## Historical approved disposition
 
-The architect approved option 1 on 2026-07-15. The bounded spike is paused at `A3-LLAMA-10` under
-these constraints:
+The architect initially approved option 1 on 2026-07-15. At that checkpoint, the bounded spike was
+paused at `A3-LLAMA-10` under these constraints:
 
 - Keep llama.cpp `b9986` stock and the source identity unchanged.
 - Keep UBSan halt-on-first-error and unsuppressed. If this branch is pushed, the prepared UBSan CI
@@ -158,15 +168,15 @@ these constraints:
 - Do not carry a local patch, relabel patched code as stock, or repin merely to obtain a green gate.
 - Do not weaken numerical or scientific semantics, tolerance policy, capability claims, or any
   observation and comparison boundary.
-- Treat options 2 and 3 as rejected for this commitment. Either would require a new explicit
-  security and source-identity decision.
+- Treat options 2 and 3 as rejected unless a new explicit security and source-identity decision is
+  recorded.
 
-`A3-LLAMA-10` is not complete. `A3-LLAMA-01` through `A3-LLAMA-09` remain positive evidence, while
-the spike and first queue review carry `PAUSE` as their current disposition.
+The required later decision was recorded for option 3. It applies only to the distinct private
+candidate and leaves this stock result at `PAUSE`.
 
 ## Conditions to resume
 
-Resume only after all of the following are true:
+The stock path may resume only after all of the following are true:
 
 1. Upstream replaces the null-pointer byte-count accumulator with defined arithmetic, or an exact
    candidate commit containing an equivalent correction is independently reviewed.

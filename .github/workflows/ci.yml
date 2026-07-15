@@ -26,8 +26,8 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
-      - name: Verify pinned llama.cpp source
-        run: cargo run --locked -p xtask -- verify-llama-source
+      - name: Verify llama.cpp baseline and correction candidate
+        run: cargo run --locked -p xtask -- verify-llama-candidate
       - name: Install Python 3.12 for the independent validator
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
@@ -56,8 +56,8 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
-      - name: Verify pinned llama.cpp source
-        run: cargo run --locked -p xtask -- verify-llama-source
+      - name: Verify llama.cpp baseline and correction candidate
+        run: cargo run --locked -p xtask -- verify-llama-candidate
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       - name: Check formatting
@@ -93,7 +93,7 @@ jobs:
       - name: Verify pinned tool and source identities
         run: |
           rustup show active-toolchain
-          cargo run --locked -p xtask -- verify-llama-source
+          cargo run --locked -p xtask -- verify-llama-candidate
           clang --version
           cmake --version
           ninja --version
@@ -211,8 +211,8 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
-      - name: Verify pinned llama.cpp source
-        run: cargo run --locked -p xtask -- verify-llama-source
+      - name: Verify llama.cpp baseline and correction candidate
+        run: cargo run --locked -p xtask -- verify-llama-candidate
       - name: Install Python 3.12 for the independent validator
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
@@ -245,8 +245,8 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
-      - name: Verify pinned llama.cpp source
-        run: cargo run --locked -p xtask -- verify-llama-source
+      - name: Verify llama.cpp baseline and correction candidate
+        run: cargo run --locked -p xtask -- verify-llama-candidate
       - name: Install cargo-deny
         run: cargo install cargo-deny --version 0.20.2 --locked
       - name: Check advisories, licenses, bans, and sources

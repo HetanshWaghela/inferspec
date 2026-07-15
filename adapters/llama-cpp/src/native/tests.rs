@@ -9,8 +9,8 @@ use tempfile::TempDir;
 
 use super::{
     BridgeStatus, StockError, bridge_forced_exception_status, bridge_null_argument_statuses,
-    instrumented_execute_in, inverse_rope_coordinates, model_load_count, set_instrumentation_fault,
-    stock_execute_in,
+    graph_layout_probe, instrumented_execute_in, inverse_rope_coordinates, model_load_count,
+    set_instrumentation_fault, stock_execute_in,
 };
 
 struct ResetInstrumentationFault;
@@ -303,6 +303,23 @@ fn cxx_exceptions_are_contained_at_the_c_abi() {
         bridge_null_argument_statuses(),
         [BridgeStatus::INVALID_ARGUMENT; 2]
     );
+}
+
+#[test]
+fn graph_size_accounting_matches_real_pointer_layout_across_boundaries() {
+    let _guard = native_test_guard();
+    let sizes = [
+        0, 1, 2, 3, 4, 5, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257,
+        511, 512, 513, 1023, 1024, 2047, 2048, 2049, 4095, 4096, 4097, 8191, 8192, 8193,
+    ];
+    for grads in [false, true] {
+        for graph_size in sizes {
+            let (status, overhead, used) = graph_layout_probe(graph_size, grads);
+            assert_eq!(status, BridgeStatus::OK, "size={graph_size} grads={grads}");
+            assert_eq!(overhead, used, "size={graph_size} grads={grads}");
+            assert!(overhead > 0, "size={graph_size} grads={grads}");
+        }
+    }
 }
 
 #[test]
