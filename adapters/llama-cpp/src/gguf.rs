@@ -69,6 +69,23 @@ pub struct DerivedArtifactEvidence {
     digest: BlobDigest,
 }
 
+#[cfg(test)]
+pub(crate) struct VerifiedArtifact {
+    bytes: Vec<u8>,
+    evidence: DerivedArtifactEvidence,
+}
+
+#[cfg(test)]
+impl VerifiedArtifact {
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub(crate) const fn evidence(&self) -> DerivedArtifactEvidence {
+        self.evidence
+    }
+}
+
 impl DerivedArtifactEvidence {
     /// Returns the complete GGUF byte length.
     #[must_use]
@@ -109,12 +126,31 @@ pub fn derive_artifact_evidence(
     let weights = CanonicalWeights::new(model, source, safetensors)?;
     let encoded = export_bytes(&weights)?;
     let verified = verify_bytes(&weights, &encoded)?;
-    Ok(DerivedArtifactEvidence {
+    Ok(evidence_from(verified))
+}
+
+#[cfg(test)]
+pub(crate) fn derive_verified_artifact(
+    model: &ModelSpec,
+    source: &[u8],
+    safetensors: &[u8],
+) -> Result<VerifiedArtifact, GgufError> {
+    let weights = CanonicalWeights::new(model, source, safetensors)?;
+    let encoded = export_bytes(&weights)?;
+    let verified = verify_bytes(&weights, &encoded)?;
+    Ok(VerifiedArtifact {
+        bytes: encoded,
+        evidence: evidence_from(verified),
+    })
+}
+
+const fn evidence_from(verified: VerifiedGguf) -> DerivedArtifactEvidence {
+    DerivedArtifactEvidence {
         byte_length: verified.byte_length(),
         tensor_count: verified.tensor_count(),
         alignment: verified.alignment(),
         digest: verified.digest(),
-    })
+    }
 }
 
 #[derive(Clone)]

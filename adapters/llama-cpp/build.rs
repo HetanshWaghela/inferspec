@@ -141,6 +141,7 @@ fn main() {
     let static_archives = archive_manifest.lines().count();
     let archive_manifest_sha256 = sha256(archive_manifest.as_bytes());
     let compiler_manifest = compiler_manifest(&build_dir);
+    compile_bridge(&manifest_dir, &out_dir, &build_dir, &target);
 
     let cache_digest = normalized_blake3(&cache, &source, &build_dir);
     let commands_digest = normalized_json_blake3(&commands, &source, &build_dir);
@@ -172,8 +173,48 @@ fn main() {
         .expect("write native build evidence");
 }
 
+fn compile_bridge(manifest: &Path, out: &Path, build: &Path, target: &str) {
+    cc::Build::new()
+        .cargo_metadata(false)
+        .cpp(true)
+        .std("c++17")
+        .include(manifest.join("native"))
+        .include(manifest.join("vendor/llama.cpp/include"))
+        .include(manifest.join("vendor/llama.cpp/ggml/include"))
+        .file(manifest.join("native/inferspec_llama_bridge.cpp"))
+        .warnings(true)
+        .extra_warnings(true)
+        .warnings_into_errors(true)
+        .opt_level(2)
+        .flag_if_supported("-fvisibility=hidden")
+        .flag_if_supported("-fno-fast-math")
+        .flag_if_supported("-ffp-contract=off")
+        .flag_if_supported("/fp:strict")
+        .compile("inferspec_llama_bridge");
+
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=inferspec_llama_bridge");
+    println!(
+        "cargo:rustc-link-search=native={}",
+        build.join("src").display()
+    );
+    println!(
+        "cargo:rustc-link-search=native={}",
+        build.join("ggml/src").display()
+    );
+    for library in ["llama", "ggml", "ggml-cpu", "ggml-base"] {
+        println!("cargo:rustc-link-lib=static={library}");
+    }
+    if target.contains("apple") || target.contains("freebsd") || target.contains("openbsd") {
+        println!("cargo:rustc-link-lib=dylib=c++");
+    } else if !target.ends_with("-windows-msvc") {
+        println!("cargo:rustc-link-lib=dylib=stdc++");
+    }
+}
+
 fn emit_rerun_policy() {
     println!("cargo:rerun-if-changed=vendor/llama.cpp");
+    println!("cargo:rerun-if-changed=native");
     println!("cargo:rerun-if-changed=build.rs");
     for variable in [
         "AR",

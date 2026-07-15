@@ -178,12 +178,23 @@ name = "inferspec-llama-cpp-adapter"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "cc",
+ "inferspec-protocol",
  "inferspec-schema",
  "safetensors",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "inferspec-protocol"
+version = "0.1.0"
+dependencies = [
+ "inferspec-schema",
+ "serde",
  "thiserror",
 ]
 
