@@ -494,8 +494,8 @@ promotion decision described above.
   are bitwise repeatable; uninstrumented and instrumented final logits are bitwise identical
 - **Sanitizers:** unsuppressed halt-on-first-error native UBSan and full Rust plus native ASan with
   leak detection pass the complete Linux suite
-- **Containment:** the disconnected Cargo-offline Linux suite passes; peak RSS is 38,888 KiB, 14.8
-  percent of the 256 MiB review ceiling and 7.4 percent of the 512 MiB hard profile
+- **Containment:** the disconnected Cargo-offline Linux suite passes; peak RSS is 39,528 KiB, 15.1
+  percent of the 256 MiB review ceiling and 7.5 percent of the 512 MiB hard profile
 - **Upstream check:** official repository HEAD
   `f955e394bf94e01e5e36186d13c985727e5ef5b5` retains the same operation as of 2026-07-15; the two
   intervening commits are unrelated and no matching correction pull request was found

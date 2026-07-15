@@ -97,8 +97,8 @@ CMake 3.25.1, and Ninja 1.11.1.
 - With the container disconnected from every Docker network, Cargo `--offline` passed the complete
   suite and doc-tests. Source and candidate verification and the repeatability checkpoint also
   passed offline.
-- The final repeatability run measured peak RSS of 38,888 KiB. This is 14.8 percent of the 256 MiB
-  review ceiling and 7.4 percent of the 512 MiB hard profile.
+- The final repeatability run measured peak RSS of 39,528 KiB. This is 15.1 percent of the 256 MiB
+  review ceiling and 7.5 percent of the 512 MiB hard profile.
 
 Official Rust does not support UBSan instrumentation. The UBSan statement therefore covers every C
 and C++ compile unit. The separate ASan statement covers the rebuilt Rust standard library, Rust
@@ -147,8 +147,9 @@ explicitly unverified.
 The final review covered the diff, arithmetic equivalence, overflow behavior, source and dispatch
 identity, worktree cleanup, line-ending determinism, generated-artifact boundaries, sanitizer
 settings, numerical invariants, scope, security, and regression surface. It found and corrected a
-missing final overhead overflow guard, platform-dependent effective-source line endings, and a
-directory-level patch rerun trigger. No unresolved defect remains in the local proof checkpoint.
+missing final overhead overflow guard, platform-dependent effective-source line endings, a
+directory-level patch rerun trigger, and tracked unified-diff whitespace. No unresolved defect
+remains in the local proof checkpoint.
 
 Residual risks are:
 
