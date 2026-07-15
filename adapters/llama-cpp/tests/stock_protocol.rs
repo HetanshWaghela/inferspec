@@ -11,24 +11,29 @@ use std::time::Duration;
 use inferspec_fixture::{FixtureBundle, FixtureSources, FixtureStore};
 use inferspec_llama_cpp_adapter::{
     INSTRUMENTED_ADAPTER_ID, INSTRUMENTED_EVALUATOR_ID, STOCK_ADAPTER_ID, STOCK_EVALUATOR_ID,
-    instrumented_capabilities, stock_capabilities,
+    InstrumentationVerdict, assess_instrumentation_sensitivity, instrumented_capabilities,
+    stock_capabilities,
 };
 use inferspec_normalize::{
     NormalizedRun, Normalizer, ObservationAvailability, ObservationCoverage, ObservationFamily,
     StateDigestAvailability,
 };
-use inferspec_oracles::ComparisonProfile;
+use inferspec_oracles::{ComparisonProfile, RepeatabilityAssessment, RepeatabilityProbe};
 use inferspec_protocol::{
     AdapterErrorCode, ClientMessage, ContextConstraint, NumericType, ObservablePoint, PortablePath,
     PositionCoverage, RequestId, ServerMessage, read_message, write_message,
 };
 use inferspec_runner::{AdapterProgram, RunFailure, Runner, RunnerLimits};
 use inferspec_schema::canonical_json;
-use inferspec_schema::{BlobDigest, CaseSpec, DenseLlamaGqaV0Input, ModelSpec, ScenarioSpec};
+use inferspec_schema::{CaseSpec, DenseLlamaGqaV0Input, ModelSpec, ScenarioSpec};
 use serde::Serialize;
 
 const MIB: u64 = 1024 * 1024;
 const FRAME_LIMIT: u32 = 64 * 1024;
+
+#[path = "support/llama_identity.rs"]
+mod identity;
+use identity::{ExecutionModeIdentity, actual_identity_evidence};
 
 struct TestFixture {
     _root: tempfile::TempDir,
@@ -286,7 +291,12 @@ fn instrumented_protocol_is_separate_and_emits_only_approved_final_position_fami
         other => panic!("expected handshake, got {other:?}"),
     }
 
-    let instrumented = normalize_with_program(&fixture, &instrumented_program()).unwrap();
+    let instrumented = normalize_with_program(
+        &fixture,
+        &instrumented_program(),
+        ExecutionModeIdentity::Instrumented,
+    )
+    .unwrap();
     let stock = normalize(&fixture).unwrap();
     assert_eq!(
         instrumented.committed_positions(),
@@ -317,6 +327,76 @@ fn instrumented_protocol_is_separate_and_emits_only_approved_final_position_fami
         instrumented
             .observations()
             .all(|observation| values_are_exact_f32_widenings(observation.values()))
+    );
+}
+
+#[test]
+fn three_fresh_processes_per_mode_are_repeatable_and_instrumentation_neutral() {
+    let fixture = fixture(
+        model(false, 0.5),
+        ScenarioSpec::decode(vec![0], NonZeroU32::new(4).unwrap()).unwrap(),
+        FixtureMutation::None,
+    );
+    let stock_identity = actual_identity_evidence(ExecutionModeIdentity::Stock);
+    let instrumented_identity = actual_identity_evidence(ExecutionModeIdentity::Instrumented);
+    assert_eq!(stock_identity.environment, instrumented_identity.environment);
+    assert_ne!(stock_identity.dispatch, instrumented_identity.dispatch);
+
+    let stock = (0..3)
+        .map(|_| {
+            normalize_with_identity(&fixture, &program(), stock_identity).unwrap()
+        })
+        .collect::<Vec<_>>();
+    let instrumented = (0..3)
+        .map(|_| {
+            normalize_with_identity(&fixture, &instrumented_program(), instrumented_identity)
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+
+    for runs in [&stock, &instrumented] {
+        let borrowed = runs.iter().collect::<Vec<_>>();
+        match RepeatabilityProbe::measure(&borrowed).unwrap() {
+            RepeatabilityAssessment::Stable(evidence) => assert_eq!(evidence.run_count(), 3),
+            RepeatabilityAssessment::Nondeterministic(noise) => panic!(
+                "llama.cpp produced {} exact outputs across {} controlled runs",
+                noise.distinct_output_count(),
+                noise.run_count()
+            ),
+        }
+    }
+
+    for (stock, instrumented) in stock.iter().zip(&instrumented) {
+        assert_eq!(stock.token_ids(), instrumented.token_ids());
+        assert_eq!(
+            stock.committed_positions(),
+            instrumented.committed_positions()
+        );
+        assert_eq!(
+            assess_instrumentation_sensitivity(
+                &final_logit_values(stock),
+                &final_logit_values(instrumented),
+            ),
+            InstrumentationVerdict::BitExact
+        );
+    }
+
+    eprintln!(
+        "environment_identity={}\nstock_dispatch_identity={}\n\
+         instrumented_dispatch_identity={}\nenvironment_digest={}\n\
+         stock_dispatch_digest={}\ninstrumented_dispatch_digest={}\n\
+         stock_execution_context={}\ninstrumented_execution_context={}\n\
+         stock_run_id={}\ninstrumented_run_id={}",
+        String::from_utf8_lossy(&stock_identity.environment_json),
+        String::from_utf8_lossy(&stock_identity.dispatch_json),
+        String::from_utf8_lossy(&instrumented_identity.dispatch_json),
+        stock_identity.environment,
+        stock_identity.dispatch,
+        instrumented_identity.dispatch,
+        stock[0].execution_context_id(),
+        instrumented[0].execution_context_id(),
+        stock[0].run_id(),
+        instrumented[0].run_id(),
     );
 }
 
@@ -520,12 +600,21 @@ fn run_with_program(
 }
 
 fn normalize(fixture: &TestFixture) -> Result<NormalizedRun, Box<dyn std::error::Error>> {
-    normalize_with_program(fixture, &program())
+    normalize_with_program(fixture, &program(), ExecutionModeIdentity::Stock)
 }
 
 fn normalize_with_program(
     fixture: &TestFixture,
     program: &AdapterProgram,
+    mode: ExecutionModeIdentity,
+) -> Result<NormalizedRun, Box<dyn std::error::Error>> {
+    normalize_with_identity(fixture, program, actual_identity_evidence(mode))
+}
+
+fn normalize_with_identity(
+    fixture: &TestFixture,
+    program: &AdapterProgram,
+    identity: &identity::IdentityEvidence,
 ) -> Result<NormalizedRun, Box<dyn std::error::Error>> {
     let transport = run_with_program(fixture, program)?;
     let profile = ComparisonProfile::load_committed()?;
@@ -533,8 +622,8 @@ fn normalize_with_program(
         &fixture.bundle,
         &fixture.case,
         profile.id(),
-        BlobDigest::digest(b"a3-llama-stock-test-environment"),
-        BlobDigest::digest(b"a3-llama-stock-test-dispatch"),
+        identity.environment,
+        identity.dispatch,
     )?;
     Ok(normalizer.normalize(&transport)?)
 }
@@ -587,6 +676,14 @@ fn final_logits(run: &NormalizedRun) -> Vec<u64> {
         .iter()
         .map(|value| value.to_bits())
         .collect()
+}
+
+fn final_logit_values(run: &NormalizedRun) -> Vec<f64> {
+    run.observations()
+        .find(|observation| observation.logical_point().family() == ObservationFamily::FinalLogits)
+        .unwrap()
+        .values()
+        .to_vec()
 }
 
 #[expect(

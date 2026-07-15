@@ -95,6 +95,54 @@ impl NativeBuildEvidence {
         ARCHIVE_MANIFEST_SHA256
     }
 
+    /// Returns the number of separately audited `InferSpec` bridge compile units.
+    #[must_use]
+    pub const fn bridge_compile_units(self) -> usize {
+        BRIDGE_COMPILE_UNITS
+    }
+
+    /// Returns the exact bridge source-path and SHA-256 manifest.
+    #[must_use]
+    pub const fn bridge_source_manifest(self) -> &'static str {
+        BRIDGE_SOURCE_MANIFEST
+    }
+
+    /// Returns the SHA-256 digest of the bridge source manifest.
+    #[must_use]
+    pub const fn bridge_source_manifest_sha256(self) -> &'static str {
+        BRIDGE_SOURCE_MANIFEST_SHA256
+    }
+
+    /// Returns the exact bridge archive name, size, and SHA-256 manifest.
+    #[must_use]
+    pub const fn bridge_archive_manifest(self) -> &'static str {
+        BRIDGE_ARCHIVE_MANIFEST
+    }
+
+    /// Returns the SHA-256 digest of the bridge archive manifest.
+    #[must_use]
+    pub const fn bridge_archive_manifest_sha256(self) -> &'static str {
+        BRIDGE_ARCHIVE_MANIFEST_SHA256
+    }
+
+    /// Returns the bridge compiler path and reported version.
+    #[must_use]
+    pub const fn bridge_compiler_manifest(self) -> &'static str {
+        BRIDGE_COMPILER_MANIFEST
+    }
+
+    /// Returns the normalized bridge compile-policy and compiler-argument manifest.
+    #[must_use]
+    pub const fn bridge_flags(self) -> &'static str {
+        BRIDGE_FLAGS
+    }
+
+    /// Returns the SHA-256 digest of the normalized bridge flag manifest.
+    #[must_use]
+    pub const fn bridge_flags_sha256(self) -> &'static str {
+        BRIDGE_FLAGS_SHA256
+    }
+
     /// Returns the normalized `BLAKE3` CMake-cache digest.
     #[must_use]
     pub const fn cache_digest(self) -> &'static str {

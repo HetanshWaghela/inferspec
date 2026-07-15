@@ -17,6 +17,17 @@ const SOURCE_MANIFEST_SHA256: &str =
 const LICENSE_SHA256: &str = "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d";
 const GENERATOR: &str = "Ninja";
 
+struct BridgeEvidence {
+    compile_units: usize,
+    source_manifest: String,
+    source_manifest_sha256: String,
+    archive_manifest: String,
+    archive_manifest_sha256: String,
+    compiler_manifest: String,
+    flags: String,
+    flags_sha256: String,
+}
+
 const DEFINITIONS: &[(&str, &str)] = &[
     ("BUILD_SHARED_LIBS", "OFF"),
     ("CMAKE_BUILD_TYPE", "Release"),
@@ -141,7 +152,7 @@ fn main() {
     let static_archives = archive_manifest.lines().count();
     let archive_manifest_sha256 = sha256(archive_manifest.as_bytes());
     let compiler_manifest = compiler_manifest(&build_dir);
-    compile_bridge(&manifest_dir, &out_dir, &build_dir, &target);
+    let bridge = compile_bridge(&manifest_dir, &out_dir, &build_dir, &target);
 
     let cache_digest = normalized_blake3(&cache, &source, &build_dir);
     let commands_digest = normalized_json_blake3(&commands, &source, &build_dir);
@@ -165,23 +176,42 @@ fn main() {
          pub(super) const COMPILED_SOURCE_MANIFEST_SHA256: &str = {compiled_source_manifest_sha256:?};\n\
          pub(super) const ARCHIVE_MANIFEST: &str = {archive_manifest:?};\n\
          pub(super) const ARCHIVE_MANIFEST_SHA256: &str = {archive_manifest_sha256:?};\n\
+         pub(super) const BRIDGE_COMPILE_UNITS: usize = {bridge_compile_units};\n\
+         pub(super) const BRIDGE_SOURCE_MANIFEST: &str = {bridge_source_manifest:?};\n\
+         pub(super) const BRIDGE_SOURCE_MANIFEST_SHA256: &str = {bridge_source_manifest_sha256:?};\n\
+         pub(super) const BRIDGE_ARCHIVE_MANIFEST: &str = {bridge_archive_manifest:?};\n\
+         pub(super) const BRIDGE_ARCHIVE_MANIFEST_SHA256: &str = {bridge_archive_manifest_sha256:?};\n\
+         pub(super) const BRIDGE_COMPILER_MANIFEST: &str = {bridge_compiler_manifest:?};\n\
+         pub(super) const BRIDGE_FLAGS: &str = {bridge_flags:?};\n\
+         pub(super) const BRIDGE_FLAGS_SHA256: &str = {bridge_flags_sha256:?};\n\
          pub(super) const CACHE_DIGEST: &str = {cache_digest:?};\n\
          pub(super) const COMPILE_COMMANDS_DIGEST: &str = {commands_digest:?};\n\
-         pub(super) const CMAKE_VERSION: &str = {cmake_version:?};\n"
+         pub(super) const CMAKE_VERSION: &str = {cmake_version:?};\n",
+        bridge_compile_units = bridge.compile_units,
+        bridge_source_manifest = bridge.source_manifest,
+        bridge_source_manifest_sha256 = bridge.source_manifest_sha256,
+        bridge_archive_manifest = bridge.archive_manifest,
+        bridge_archive_manifest_sha256 = bridge.archive_manifest_sha256,
+        bridge_compiler_manifest = bridge.compiler_manifest,
+        bridge_flags = bridge.flags,
+        bridge_flags_sha256 = bridge.flags_sha256,
     );
     fs::write(out_dir.join("native_build_evidence.rs"), generated)
         .expect("write native build evidence");
 }
 
-fn compile_bridge(manifest: &Path, out: &Path, build: &Path, target: &str) {
-    cc::Build::new()
+fn compile_bridge(manifest: &Path, out: &Path, build: &Path, target: &str) -> BridgeEvidence {
+    let source = manifest.join("native/inferspec_llama_bridge.cpp");
+    let header = manifest.join("native/inferspec_llama_bridge.h");
+    let mut builder = cc::Build::new();
+    builder
         .cargo_metadata(false)
         .cpp(true)
         .std("c++17")
         .include(manifest.join("native"))
         .include(manifest.join("vendor/llama.cpp/include"))
         .include(manifest.join("vendor/llama.cpp/ggml/include"))
-        .file(manifest.join("native/inferspec_llama_bridge.cpp"))
+        .file(&source)
         .warnings(true)
         .extra_warnings(true)
         .warnings_into_errors(true)
@@ -189,8 +219,31 @@ fn compile_bridge(manifest: &Path, out: &Path, build: &Path, target: &str) {
         .flag_if_supported("-fvisibility=hidden")
         .flag_if_supported("-fno-fast-math")
         .flag_if_supported("-ffp-contract=off")
-        .flag_if_supported("/fp:strict")
-        .compile("inferspec_llama_bridge");
+        .flag_if_supported("/fp:strict");
+    let tool = builder.get_compiler();
+    let compiler_manifest = bridge_compiler_manifest(&tool);
+    let flags = bridge_flag_manifest(&tool, manifest, out);
+    builder.compile("inferspec_llama_bridge");
+
+    let mut source_manifest = String::new();
+    for path in [&source, &header] {
+        let relative = relative_path(manifest, path);
+        let bytes = fs::read(path).expect("read bridge source");
+        writeln!(source_manifest, "{relative}\t{}", sha256(&bytes))
+            .expect("writing to a String cannot fail");
+    }
+    let archive_path = bridge_archive_path(out, target);
+    let archive = fs::read(&archive_path).expect("read bridge static archive");
+    assert!(!archive.is_empty(), "bridge static archive is empty");
+    let archive_manifest = format!(
+        "{}\t{}\t{}\n",
+        archive_path
+            .file_name()
+            .and_then(OsStr::to_str)
+            .expect("bridge archive name is UTF-8"),
+        archive.len(),
+        sha256(&archive)
+    );
 
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=inferspec_llama_bridge");
@@ -210,6 +263,97 @@ fn compile_bridge(manifest: &Path, out: &Path, build: &Path, target: &str) {
     } else if !target.ends_with("-windows-msvc") {
         println!("cargo:rustc-link-lib=dylib=stdc++");
     }
+
+    BridgeEvidence {
+        compile_units: 1,
+        source_manifest_sha256: sha256(source_manifest.as_bytes()),
+        source_manifest,
+        archive_manifest_sha256: sha256(archive_manifest.as_bytes()),
+        archive_manifest,
+        compiler_manifest,
+        flags_sha256: sha256(flags.as_bytes()),
+        flags,
+    }
+}
+
+fn bridge_compiler_manifest(tool: &cc::Tool) -> String {
+    let mut version = tool.to_command();
+    version.arg(if tool.is_like_msvc() { "/?" } else { "--version" });
+    let output = version.output().expect("query bridge compiler version");
+    let mut reported = String::from_utf8(output.stdout).expect("compiler stdout is UTF-8");
+    reported.push_str(&String::from_utf8(output.stderr).expect("compiler stderr is UTF-8"));
+    assert!(!reported.trim().is_empty(), "bridge compiler reports its identity");
+    format!(
+        "path={}\nversion={}\n",
+        resolved_program_path(tool.path())
+            .to_string_lossy()
+            .replace('\\', "/"),
+        reported.trim().replace('\r', "").replace('\n', " | ")
+    )
+}
+
+fn resolved_program_path(program: &Path) -> PathBuf {
+    if program.components().count() > 1 {
+        return fs::canonicalize(program).unwrap_or_else(|_| program.to_path_buf());
+    }
+    let extensions = if cfg!(windows) && program.extension().is_none() {
+        env::var_os("PATHEXT").map_or_else(
+            || vec![".EXE".to_owned()],
+            |value| {
+                value
+                    .to_string_lossy()
+                    .split(';')
+                    .filter(|extension| !extension.is_empty())
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            },
+        )
+    } else {
+        vec![String::new()]
+    };
+    let directories = env::var_os("PATH")
+        .map(|value| env::split_paths(&value).collect::<Vec<_>>())
+        .unwrap_or_default();
+    for directory in directories {
+        for extension in &extensions {
+                let mut name = program.as_os_str().to_owned();
+                name.push(extension);
+            let candidate = directory.join(name);
+            if candidate.is_file() {
+                return fs::canonicalize(&candidate).unwrap_or(candidate);
+            }
+        }
+    }
+    program.to_path_buf()
+}
+
+fn bridge_flag_manifest(tool: &cc::Tool, manifest: &Path, out: &Path) -> String {
+    let arguments = tool
+        .args()
+        .iter()
+        .map(|argument| argument.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let normalized = normalize_path_text(&arguments, manifest, out);
+    format!(
+        "c++17;opt-level=2;warnings;extra-warnings;warnings-as-errors;no-fast-math;\
+         fp-contract-off;hidden-visibility\ncompiler-arguments:\n{normalized}\n"
+    )
+}
+
+fn bridge_archive_path(out: &Path, target: &str) -> PathBuf {
+    let names: &[&str] = if target.ends_with("-windows-msvc") {
+        &["inferspec_llama_bridge.lib"]
+    } else {
+        &["libinferspec_llama_bridge.a"]
+    };
+    let matches = names
+        .iter()
+        .map(|name| out.join(name))
+        .filter(|path| path.is_file())
+        .collect::<Vec<_>>();
+    assert_eq!(matches.len(), 1, "expected one bridge static archive");
+    matches.into_iter().next().expect("one bridge archive")
 }
 
 fn emit_rerun_policy() {

@@ -3,7 +3,7 @@ use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 
 use inferspec_schema::{BlobDigest, CaseSpec, ModelSpec, ScenarioSpec};
-use tempfile::Builder;
+use tempfile::{Builder, NamedTempFile};
 use thiserror::Error;
 
 use crate::gguf::{GgufError, derive_verified_artifact};
@@ -11,14 +11,6 @@ use crate::gguf::{GgufError, derive_verified_artifact};
 const BRIDGE_ABI_VERSION: u32 = 1;
 const MAXIMUM_TOKENS: usize = 5;
 const SIGNATURE_BYTES: usize = 4 * 1024;
-const PREFILL_GRAPH_SIGNATURES: [&str; 4] = [
-    "f38b41cb0b13d77dce738ca99e6210a2125b39878b275b24673e9f944642ba4e",
-    "ab80cfb87c3cc6a457191f2aafb774024b1f97e8222446553669c3903e9a036c",
-    "9877cbea12f1a843814c47c601d194a15e09e562594e5246dcc6b0ccd9e350e8",
-    "57a1d9cc714cacc3a98a7f65ffcf00f7d51367fbdd1ff42dbc1f324c8901f8c1",
-];
-const DECODE_GRAPH_SIGNATURE: &str =
-    "7b34d7ab8d9ef8acd55d1f37db23be233284f05423a57e691640377d0e6c913f";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub(crate) enum StockError {
@@ -224,29 +216,7 @@ pub(crate) fn stock_execute_in(
     safetensors: &[u8],
     scenario: &ScenarioSpec,
 ) -> Result<StockRun, StockError> {
-    let case =
-        CaseSpec::new(model.clone(), scenario.clone()).map_err(|_| StockError::Unsupported)?;
-    if !crate::stock_capabilities().supports_case(&case) {
-        return Err(StockError::Unsupported);
-    }
-    let artifact = derive_verified_artifact(model, source, safetensors).map_err(map_gguf_error)?;
-    let mut file = Builder::new()
-        .prefix(".inferspec-")
-        .suffix(".gguf")
-        .tempfile_in(directory)
-        .map_err(|_| StockError::Io)?;
-    file.write_all(artifact.bytes())
-        .and_then(|()| file.flush())
-        .and_then(|()| file.seek(SeekFrom::Start(0)).map(|_| ()))
-        .map_err(|_| StockError::Io)?;
-    let actual_length = file.as_file().metadata().map_err(|_| StockError::Io)?.len();
-    if actual_length
-        != u64::try_from(artifact.evidence().byte_length()).map_err(|_| StockError::Io)?
-    {
-        return Err(StockError::Io);
-    }
-
-    let input = bridge_input(model, scenario)?;
+    let (file, input) = prepare_native_execution(directory, model, source, safetensors, scenario)?;
     let duplicate = file.as_file().try_clone().map_err(|_| StockError::Io)?;
     let native_handle = into_native_handle(duplicate);
     let mut output = FfiOutput::default();
@@ -264,6 +234,24 @@ pub(crate) fn instrumented_execute_in(
     safetensors: &[u8],
     scenario: &ScenarioSpec,
 ) -> Result<InstrumentedRun, StockError> {
+    let (file, input) = prepare_native_execution(directory, model, source, safetensors, scenario)?;
+    let duplicate = file.as_file().try_clone().map_err(|_| StockError::Io)?;
+    let native_handle = into_native_handle(duplicate);
+    let mut output = FfiInstrumentedOutput::default();
+    let status = ffi::instrumented_run(native_handle, &input, &mut output);
+    if status != BridgeStatus::OK {
+        return Err(StockError::Native);
+    }
+    decode_instrumented_output(output, &input)
+}
+
+fn prepare_native_execution(
+    directory: &Path,
+    model: &ModelSpec,
+    source: &[u8],
+    safetensors: &[u8],
+    scenario: &ScenarioSpec,
+) -> Result<(NamedTempFile, FfiInput), StockError> {
     let case =
         CaseSpec::new(model.clone(), scenario.clone()).map_err(|_| StockError::Unsupported)?;
     if !crate::stock_capabilities().supports_case(&case) {
@@ -287,14 +275,7 @@ pub(crate) fn instrumented_execute_in(
     }
 
     let input = bridge_input(model, scenario)?;
-    let duplicate = file.as_file().try_clone().map_err(|_| StockError::Io)?;
-    let native_handle = into_native_handle(duplicate);
-    let mut output = FfiInstrumentedOutput::default();
-    let status = ffi::instrumented_run(native_handle, &input, &mut output);
-    if status != BridgeStatus::OK {
-        return Err(StockError::Native);
-    }
-    decode_instrumented_output(output, &input)
+    Ok((file, input))
 }
 
 fn map_gguf_error(error: GgufError) -> StockError {
@@ -423,7 +404,8 @@ fn decode_instrumented_output(
         .map_err(|_| StockError::Native)?
         .checked_sub(1)
         .ok_or(StockError::Native)?;
-    let expected_prefill = PREFILL_GRAPH_SIGNATURES
+    let expected_prefill = crate::graph_signature_evidence()
+        .prefill()
         .get(prompt_index)
         .ok_or(StockError::Native)?
         .parse::<BlobDigest>()
@@ -433,7 +415,8 @@ fn decode_instrumented_output(
     }
     let decode_signature = if input.new_tokens >= 2 {
         let actual = signature_digest(&decode_signature, decode_signature_length)?;
-        let expected = DECODE_GRAPH_SIGNATURE
+        let expected = crate::graph_signature_evidence()
+            .decode()
             .parse::<BlobDigest>()
             .map_err(|_| StockError::Native)?;
         Some(

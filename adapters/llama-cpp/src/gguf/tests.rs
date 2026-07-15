@@ -166,6 +166,13 @@ fn export_is_byte_identical_and_independently_verifiable() {
         assert_eq!(evidence.tensor_count(), verified.tensor_count());
         assert_eq!(evidence.alignment(), verified.alignment());
         assert_eq!(evidence.digest(), verified.digest());
+        assert!(evidence.byte_length() < MAX_GGUF_BYTES);
+        eprintln!(
+            "derived_gguf_tied={tied} byte_length={} tensor_count={} digest={}",
+            evidence.byte_length(),
+            evidence.tensor_count(),
+            evidence.digest()
+        );
     }
 }
 

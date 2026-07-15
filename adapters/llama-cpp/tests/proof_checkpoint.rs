@@ -1,0 +1,81 @@
+//! Acceptance contract for proof identity and instrumentation sensitivity.
+
+use inferspec_llama_cpp_adapter::{
+    InstrumentationVerdict, assess_instrumentation_sensitivity, graph_signature_evidence,
+};
+use std::fs;
+use std::path::Path;
+
+#[test]
+fn graph_identity_is_complete_and_instrumentation_disagreement_fails_closed() {
+    let signatures = graph_signature_evidence();
+    assert_eq!(signatures.prefill().len(), 4);
+    assert!(signatures.prefill().iter().all(|digest| digest.len() == 64));
+    assert_eq!(signatures.decode().len(), 64);
+
+    assert_eq!(
+        assess_instrumentation_sensitivity(&[0.0, -0.0, 1.0], &[0.0, -0.0, 1.0]),
+        InstrumentationVerdict::BitExact
+    );
+    assert_eq!(
+        assess_instrumentation_sensitivity(&[0.0], &[-0.0]),
+        InstrumentationVerdict::InstrumentationSensitive
+    );
+    assert_eq!(
+        assess_instrumentation_sensitivity(&[0.0], &[0.0, 0.0]),
+        InstrumentationVerdict::InstrumentationSensitive
+    );
+}
+
+#[test]
+fn adapter_call_surface_and_executable_directories_remain_contained() {
+    let bridge = include_str!("../native/inferspec_llama_bridge.cpp");
+    let rust_native = include_str!("../src/native.rs");
+    let server = include_str!("../src/server.rs");
+    let build = include_str!("../build.rs");
+    assert_eq!(bridge.matches("llama_model_load_from_file_ptr(").count(), 1);
+    for forbidden in [
+        "llama_model_load_from_file(",
+        "llama_model_load_from_split(",
+        "ggml_backend_load(",
+        "ggml_backend_load_all(",
+        "socket(",
+        "connect(",
+        "listen(",
+    ] {
+        assert!(!bridge.contains(forbidden), "bridge contains {forbidden}");
+        assert!(!rust_native.contains(forbidden), "Rust contains {forbidden}");
+        assert!(!server.contains(forbidden), "server contains {forbidden}");
+    }
+    for required in [
+        "(\"GGML_BACKEND_DL\", \"OFF\")",
+        "(\"GGML_RPC\", \"OFF\")",
+        "(\"GGML_METAL\", \"OFF\")",
+        "(\"GGML_BLAS\", \"OFF\")",
+        "(\"GGML_OPENMP\", \"OFF\")",
+        "(\"GGML_NATIVE\", \"OFF\")",
+    ] {
+        assert!(build.contains(required), "missing build control {required}");
+    }
+
+    for executable in [
+        Path::new(env!("CARGO_BIN_EXE_inferspec-llama-cpp-stock")),
+        Path::new(env!("CARGO_BIN_EXE_inferspec-llama-cpp-instrumented")),
+    ] {
+        let directory = executable.parent().unwrap();
+        let candidates = fs::read_dir(directory)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().to_ascii_lowercase())
+            .filter(|name| {
+                name.contains("ggml")
+                    && Path::new(name).extension().is_some_and(|extension| {
+                        ["dll", "dylib", "so"]
+                            .iter()
+                            .any(|candidate| extension.eq_ignore_ascii_case(candidate))
+                    })
+            })
+            .collect::<Vec<_>>();
+        assert!(candidates.is_empty(), "unexpected backend libraries: {candidates:?}");
+    }
+}

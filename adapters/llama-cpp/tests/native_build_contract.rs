@@ -28,6 +28,26 @@ fn pinned_native_build_is_exact_portable_and_static() {
     }
     assert_eq!(evidence.static_archives(), 4);
     assert!(evidence.compile_units() > 0);
+    assert_eq!(evidence.bridge_compile_units(), 1);
+    assert!(evidence
+        .bridge_source_manifest()
+        .contains("native/inferspec_llama_bridge.cpp"));
+    assert!(evidence
+        .bridge_archive_manifest()
+        .contains("inferspec_llama_bridge"));
+    assert!(!evidence.bridge_compiler_manifest().is_empty());
+    for required in [
+        "c++17",
+        "opt-level=2",
+        "warnings",
+        "extra-warnings",
+        "warnings-as-errors",
+        "no-fast-math",
+        "fp-contract-off",
+        "hidden-visibility",
+    ] {
+        assert!(evidence.bridge_flags().contains(required), "{required}");
+    }
     for digest in [
         evidence.source_manifest_sha256(),
         evidence.license_sha256(),
@@ -35,6 +55,9 @@ fn pinned_native_build_is_exact_portable_and_static() {
         evidence.compile_commands_digest(),
         evidence.compiled_source_manifest_sha256(),
         evidence.archive_manifest_sha256(),
+        evidence.bridge_source_manifest_sha256(),
+        evidence.bridge_archive_manifest_sha256(),
+        evidence.bridge_flags_sha256(),
     ] {
         assert_lower_hex_digest(digest);
     }
