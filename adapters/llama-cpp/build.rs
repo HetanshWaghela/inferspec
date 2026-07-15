@@ -1,0 +1,601 @@
+//! Exact source verification and portable native-build orchestration.
+
+use std::env;
+use std::ffi::OsStr;
+use std::fmt::Write;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+const SOURCE_COMMIT: &str = "91c631b21d6e5d09e9c6659efdf6baeef5a44ddb";
+const SOURCE_TREE: &str = "17e857349a47a0010e494c4fb8cca692a68bd1e1";
+const SOURCE_MANIFEST_SHA256: &str =
+    "4b13a1844c322b6caf275dfc31e4e8b69407796956bea662bfe1110e882142d1";
+const LICENSE_SHA256: &str = "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d";
+const GENERATOR: &str = "Ninja";
+
+const DEFINITIONS: &[(&str, &str)] = &[
+    ("BUILD_SHARED_LIBS", "OFF"),
+    ("CMAKE_BUILD_TYPE", "Release"),
+    ("CMAKE_EXPORT_COMPILE_COMMANDS", "ON"),
+    ("CMAKE_POSITION_INDEPENDENT_CODE", "ON"),
+    ("LLAMA_BUILD_COMMON", "OFF"),
+    ("LLAMA_BUILD_TESTS", "OFF"),
+    ("LLAMA_BUILD_TOOLS", "OFF"),
+    ("LLAMA_BUILD_EXAMPLES", "OFF"),
+    ("LLAMA_BUILD_SERVER", "OFF"),
+    ("LLAMA_BUILD_APP", "OFF"),
+    ("LLAMA_BUILD_UI", "OFF"),
+    ("LLAMA_USE_PREBUILT_UI", "OFF"),
+    ("LLAMA_OPENSSL", "OFF"),
+    ("LLAMA_LLGUIDANCE", "OFF"),
+    ("LLAMA_TOOLS_INSTALL", "OFF"),
+    ("LLAMA_TESTS_INSTALL", "OFF"),
+    ("LLAMA_ALL_WARNINGS", "ON"),
+    ("LLAMA_FATAL_WARNINGS", "ON"),
+    ("LLAMA_BUILD_NUMBER", "9986"),
+    ("LLAMA_BUILD_COMMIT", SOURCE_COMMIT),
+    ("LLAMA_BUILD_MTMD", "OFF"),
+    ("GGML_BUILD_TESTS", "OFF"),
+    ("GGML_BUILD_EXAMPLES", "OFF"),
+    ("GGML_STATIC", "OFF"),
+    ("GGML_BACKEND_DL", "OFF"),
+    ("GGML_NATIVE", "OFF"),
+    ("GGML_LTO", "OFF"),
+    ("GGML_CCACHE", "OFF"),
+    ("GGML_CPU", "ON"),
+    ("GGML_CPU_HBM", "OFF"),
+    ("GGML_CPU_REPACK", "OFF"),
+    ("GGML_CPU_KLEIDIAI", "OFF"),
+    ("GGML_CPU_ALL_VARIANTS", "OFF"),
+    ("GGML_CANN", "OFF"),
+    ("GGML_ACCELERATE", "OFF"),
+    ("GGML_BLAS", "OFF"),
+    ("GGML_LLAMAFILE", "OFF"),
+    ("GGML_OPENMP", "OFF"),
+    ("GGML_RPC", "OFF"),
+    ("GGML_CUDA", "OFF"),
+    ("GGML_HIP", "OFF"),
+    ("GGML_MUSA", "OFF"),
+    ("GGML_METAL", "OFF"),
+    ("GGML_VULKAN", "OFF"),
+    ("GGML_WEBGPU", "OFF"),
+    ("GGML_ZDNN", "OFF"),
+    ("GGML_VIRTGPU", "OFF"),
+    ("GGML_VIRTGPU_BACKEND", "OFF"),
+    ("GGML_SYCL", "OFF"),
+    ("GGML_OPENVINO", "OFF"),
+    ("GGML_ET", "OFF"),
+    ("GGML_OPENCL", "OFF"),
+    ("GGML_HEXAGON", "OFF"),
+    ("GGML_ZENDNN", "OFF"),
+    ("GGML_ALL_WARNINGS", "ON"),
+    ("GGML_FATAL_WARNINGS", "ON"),
+];
+
+const X86_DEFINITIONS: &[(&str, &str)] = &[
+    ("GGML_SSE42", "OFF"),
+    ("GGML_AVX", "OFF"),
+    ("GGML_AVX_VNNI", "OFF"),
+    ("GGML_AVX2", "OFF"),
+    ("GGML_BMI2", "OFF"),
+    ("GGML_FMA", "OFF"),
+    ("GGML_F16C", "OFF"),
+    ("GGML_AVX512", "OFF"),
+    ("GGML_AVX512_VBMI", "OFF"),
+    ("GGML_AVX512_VNNI", "OFF"),
+    ("GGML_AVX512_BF16", "OFF"),
+    ("GGML_AMX_TILE", "OFF"),
+    ("GGML_AMX_INT8", "OFF"),
+    ("GGML_AMX_BF16", "OFF"),
+];
+
+fn main() {
+    emit_rerun_policy();
+    reject_ambient_overrides();
+
+    let host = env::var("HOST").expect("host triple");
+    let target = env::var("TARGET").expect("target triple");
+    assert_eq!(
+        host, target,
+        "cross-compilation is not admitted by the proof build"
+    );
+
+    let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest dir"));
+    let source = manifest_dir.join("vendor/llama.cpp");
+    verify_source(&source);
+    for git_file in ["HEAD", "index", "packed-refs"] {
+        let path = git(source.as_path(), &["rev-parse", "--git-path", git_file]);
+        println!("cargo:rerun-if-changed={}", path.trim());
+    }
+
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    let build_dir = out_dir.join("llama-build");
+    if build_dir.exists() {
+        fs::remove_dir_all(&build_dir).expect("remove stale native build directory");
+    }
+    fs::create_dir_all(&build_dir).expect("create native build directory");
+
+    let mut definitions = DEFINITIONS.to_vec();
+    definitions.extend_from_slice(X86_DEFINITIONS);
+
+    configure(&source, &build_dir, &definitions);
+    build(&build_dir);
+
+    let cache_path = build_dir.join("CMakeCache.txt");
+    let commands_path = build_dir.join("compile_commands.json");
+    let cache = fs::read_to_string(&cache_path).expect("read CMake cache");
+    audit_cache(&cache, &definitions);
+    assert_eq!(
+        cache_value(&cache, "CMAKE_GENERATOR"),
+        Some(GENERATOR),
+        "CMake generator mismatch"
+    );
+    let commands = fs::read_to_string(&commands_path).expect("read compile commands");
+    let (compile_units, compiled_source_manifest_sha256) =
+        audit_compile_commands(&commands, &source, &build_dir);
+    let archive_manifest = audit_static_archives(&build_dir, &target);
+    let static_archives = archive_manifest.lines().count();
+    let archive_manifest_sha256 = sha256(archive_manifest.as_bytes());
+    let compiler_manifest = compiler_manifest(&build_dir);
+
+    let cache_digest = normalized_blake3(&cache, &source, &build_dir);
+    let commands_digest = normalized_json_blake3(&commands, &source, &build_dir);
+    let cmake_version = output_text(command("cmake").arg("--version"), "cmake version");
+    let cmake_version = cmake_version.lines().next().expect("cmake version line");
+    let ninja_version = output_text(command("ninja").arg("--version"), "ninja version");
+    let ninja_version = ninja_version.lines().next().expect("ninja version line");
+    let generated = format!(
+        "pub(super) const SOURCE_COMMIT: &str = {SOURCE_COMMIT:?};\n\
+         pub(super) const SOURCE_TREE: &str = {SOURCE_TREE:?};\n\
+         pub(super) const SOURCE_MANIFEST_SHA256: &str = {SOURCE_MANIFEST_SHA256:?};\n\
+         pub(super) const LICENSE_SHA256: &str = {LICENSE_SHA256:?};\n\
+         pub(super) const BUILD_NUMBER: u32 = 9986;\n\
+         pub(super) const CONFIGURATION: &str = \"Release\";\n\
+         pub(super) const TARGET: &str = {target:?};\n\
+         pub(super) const GENERATOR: &str = {GENERATOR:?};\n\
+         pub(super) const NINJA_VERSION: &str = {ninja_version:?};\n\
+         pub(super) const STATIC_ARCHIVES: usize = {static_archives};\n\
+         pub(super) const COMPILE_UNITS: usize = {compile_units};\n\
+         pub(super) const COMPILER_MANIFEST: &str = {compiler_manifest:?};\n\
+         pub(super) const COMPILED_SOURCE_MANIFEST_SHA256: &str = {compiled_source_manifest_sha256:?};\n\
+         pub(super) const ARCHIVE_MANIFEST: &str = {archive_manifest:?};\n\
+         pub(super) const ARCHIVE_MANIFEST_SHA256: &str = {archive_manifest_sha256:?};\n\
+         pub(super) const CACHE_DIGEST: &str = {cache_digest:?};\n\
+         pub(super) const COMPILE_COMMANDS_DIGEST: &str = {commands_digest:?};\n\
+         pub(super) const CMAKE_VERSION: &str = {cmake_version:?};\n"
+    );
+    fs::write(out_dir.join("native_build_evidence.rs"), generated)
+        .expect("write native build evidence");
+}
+
+fn emit_rerun_policy() {
+    println!("cargo:rerun-if-changed=vendor/llama.cpp");
+    println!("cargo:rerun-if-changed=build.rs");
+    for variable in [
+        "AR",
+        "CC",
+        "CFLAGS",
+        "CMAKE_C_COMPILER_LAUNCHER",
+        "CMAKE_CXX_COMPILER_LAUNCHER",
+        "CMAKE_GENERATOR",
+        "CMAKE_GENERATOR_INSTANCE",
+        "CMAKE_GENERATOR_PLATFORM",
+        "CMAKE_GENERATOR_TOOLSET",
+        "CMAKE_MAKE_PROGRAM",
+        "CMAKE_PREFIX_PATH",
+        "CMAKE_TOOLCHAIN_FILE",
+        "CPATH",
+        "CPPFLAGS",
+        "CPLUS_INCLUDE_PATH",
+        "C_INCLUDE_PATH",
+        "CXX",
+        "CXXFLAGS",
+        "CL",
+        "DYLD_INSERT_LIBRARIES",
+        "INCLUDE",
+        "LD_PRELOAD",
+        "LDFLAGS",
+        "LINK",
+        "LIB",
+        "LIBPATH",
+        "MACOSX_DEPLOYMENT_TARGET",
+        "PATH",
+        "RANLIB",
+        "SDKROOT",
+        "_CL_",
+    ] {
+        println!("cargo:rerun-if-env-changed={variable}");
+    }
+}
+
+fn reject_ambient_overrides() {
+    for variable in [
+        "CMAKE_C_COMPILER_LAUNCHER",
+        "CMAKE_CXX_COMPILER_LAUNCHER",
+        "CMAKE_GENERATOR",
+        "CMAKE_GENERATOR_INSTANCE",
+        "CMAKE_GENERATOR_PLATFORM",
+        "CMAKE_GENERATOR_TOOLSET",
+        "CMAKE_MAKE_PROGRAM",
+        "CMAKE_PREFIX_PATH",
+        "CMAKE_TOOLCHAIN_FILE",
+        "CPATH",
+        "CPPFLAGS",
+        "CPLUS_INCLUDE_PATH",
+        "C_INCLUDE_PATH",
+        "CFLAGS",
+        "CL",
+        "CXXFLAGS",
+        "DYLD_INSERT_LIBRARIES",
+        "LD_PRELOAD",
+        "LDFLAGS",
+        "LINK",
+        "_CL_",
+    ] {
+        let is_absent = env::var_os(variable).is_none_or(|value| value.is_empty());
+        assert!(
+            is_absent,
+            "ambient {variable} is not admitted by the proof build"
+        );
+    }
+}
+
+fn verify_source(source: &Path) {
+    assert!(
+        source.join("CMakeLists.txt").is_file(),
+        "llama.cpp submodule is missing"
+    );
+    let head = git(source, &["rev-parse", "HEAD"]);
+    assert_eq!(head.trim(), SOURCE_COMMIT, "wrong llama.cpp commit");
+    let tree = git(source, &["rev-parse", "HEAD^{tree}"]);
+    assert_eq!(tree.trim(), SOURCE_TREE, "wrong llama.cpp tree");
+    assert!(
+        git(
+            source,
+            &["status", "--porcelain=v1", "--untracked-files=all"]
+        )
+        .is_empty(),
+        "llama.cpp source is dirty"
+    );
+    let manifest = output(
+        git_command().arg("-C").arg(source).args(["ls-files", "-s"]),
+        "git manifest",
+    );
+    assert_eq!(
+        sha256(&manifest.stdout),
+        SOURCE_MANIFEST_SHA256,
+        "wrong source manifest"
+    );
+    let license = fs::read(source.join("LICENSE")).expect("read llama.cpp license");
+    assert_eq!(sha256(&license), LICENSE_SHA256, "wrong llama.cpp license");
+}
+
+fn configure(source: &Path, build_dir: &Path, definitions: &[(&str, &str)]) {
+    let mut cmake = command("cmake");
+    cmake
+        .args(["-G", GENERATOR])
+        .args(["-S"])
+        .arg(source)
+        .args(["-B"])
+        .arg(build_dir)
+        .arg("-Wno-dev");
+    for (key, value) in definitions {
+        cmake.arg(format!("-D{key}={value}"));
+    }
+    output(&mut cmake, "configure llama.cpp");
+}
+
+fn build(build_dir: &Path) {
+    let mut cmake = command("cmake");
+    cmake.args(["--build"]).arg(build_dir).args([
+        "--config",
+        "Release",
+        "--target",
+        "llama",
+        "--parallel",
+        "2",
+    ]);
+    output(&mut cmake, "build llama.cpp");
+}
+
+fn audit_cache(cache: &str, definitions: &[(&str, &str)]) {
+    for (key, expected) in definitions {
+        let actual = cache_value(cache, key);
+        assert_eq!(actual, Some(*expected), "CMake cache mismatch for {key}");
+    }
+}
+
+fn cache_value<'a>(cache: &'a str, key: &str) -> Option<&'a str> {
+    cache.lines().find_map(|line| {
+        line.strip_prefix(key)
+            .and_then(|rest| rest.strip_prefix(':'))
+            .and_then(|rest| rest.split_once('='))
+            .map(|(_, value)| value)
+    })
+}
+
+fn audit_compile_commands(commands: &str, source: &Path, build: &Path) -> (usize, String) {
+    let parsed: Value = serde_json::from_str(commands).expect("valid compile_commands.json");
+    let units = parsed.as_array().expect("compile commands array");
+    assert!(!units.is_empty(), "no native compile units");
+    let mut source_manifest = Vec::with_capacity(units.len());
+    for unit in units {
+        let arguments = compile_arguments(unit);
+        for argument in &arguments {
+            let argument = argument
+                .trim_matches(|character| matches!(character, '"' | '\''))
+                .to_ascii_lowercase();
+            assert!(
+                !argument.starts_with('@'),
+                "opaque compiler response files are not admitted"
+            );
+            let prohibited_prefix = [
+                "-march=", "-mtune=", "-mcpu=", "-mavx", "-msse4", "-mfma", "-mf16c", "/arch:",
+            ]
+            .into_iter()
+            .find(|prefix| argument.starts_with(prefix));
+            assert!(
+                prohibited_prefix.is_none(),
+                "prohibited ISA flag {argument}"
+            );
+            assert!(
+                ![
+                    "-ffast-math",
+                    "-ofast",
+                    "-ffp-model=fast",
+                    "-ffp-contract=fast",
+                    "-funsafe-math-optimizations",
+                    "-fassociative-math",
+                    "-ffinite-math-only",
+                    "-freciprocal-math",
+                    "/fp:fast",
+                ]
+                .contains(&argument.as_str()),
+                "prohibited floating-point flag {argument}"
+            );
+        }
+
+        let directory = unit
+            .get("directory")
+            .and_then(Value::as_str)
+            .expect("compile unit directory");
+        let file = unit
+            .get("file")
+            .and_then(Value::as_str)
+            .expect("compile unit file");
+        let file = Path::new(file);
+        let file = if file.is_absolute() {
+            file.to_path_buf()
+        } else {
+            Path::new(directory).join(file)
+        };
+        let bytes = fs::read(&file).expect("read compiled source");
+        let normalized = normalize_path_text(&file.to_string_lossy(), source, build);
+        assert!(
+            normalized.starts_with("$SOURCE/") || normalized.starts_with("$BUILD/"),
+            "compiled source is outside the audited source and build trees"
+        );
+        source_manifest.push(format!("{normalized}\t{}\n", sha256(&bytes)));
+    }
+    source_manifest.sort_unstable();
+    (units.len(), sha256(source_manifest.concat().as_bytes()))
+}
+
+fn compile_arguments(unit: &Value) -> Vec<String> {
+    if let Some(arguments) = unit.get("arguments").and_then(Value::as_array) {
+        return arguments
+            .iter()
+            .map(|argument| {
+                argument
+                    .as_str()
+                    .expect("compile argument is a string")
+                    .to_owned()
+            })
+            .collect();
+    }
+    unit.get("command")
+        .and_then(Value::as_str)
+        .expect("compile unit has command or arguments")
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
+fn audit_static_archives(root: &Path, target: &str) -> String {
+    let (prefix, suffix) = if target.ends_with("-windows-msvc") {
+        ("", "lib")
+    } else {
+        ("lib", "a")
+    };
+    let mut expected = [
+        root.join(format!("src/{prefix}llama.{suffix}")),
+        root.join(format!("ggml/src/{prefix}ggml.{suffix}")),
+        root.join(format!("ggml/src/{prefix}ggml-base.{suffix}")),
+        root.join(format!("ggml/src/{prefix}ggml-cpu.{suffix}")),
+    ]
+    .into_iter()
+    .map(|path| relative_path(root, &path))
+    .collect::<Vec<_>>();
+    expected.sort_unstable();
+
+    let mut pending = vec![root.to_path_buf()];
+    let mut actual = Vec::new();
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(directory).expect("read native build directory") {
+            let path = entry.expect("native build entry").path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if matches!(path.extension().and_then(OsStr::to_str), Some("a" | "lib")) {
+                actual.push(relative_path(root, &path));
+            } else {
+                assert!(
+                    !matches!(
+                        path.extension().and_then(OsStr::to_str),
+                        Some("dll" | "dylib" | "so")
+                    ),
+                    "shared native library is not admitted: {}",
+                    path.display()
+                );
+            }
+        }
+    }
+    actual.sort_unstable();
+    assert_eq!(actual, expected, "unexpected native static archive closure");
+
+    let mut manifest = String::new();
+    for relative in actual {
+        let path = root.join(&relative);
+        let bytes = fs::read(&path).expect("read native static archive");
+        assert!(!bytes.is_empty(), "native static archive is empty");
+        writeln!(manifest, "{relative}\t{}\t{}", bytes.len(), sha256(&bytes))
+            .expect("writing to a String cannot fail");
+    }
+    manifest
+}
+
+fn relative_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .expect("native output is within build directory")
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+fn compiler_manifest(build: &Path) -> String {
+    let mut manifest = String::new();
+    for (language, file_name) in [
+        ("C", "CMakeCCompiler.cmake"),
+        ("CXX", "CMakeCXXCompiler.cmake"),
+    ] {
+        let files = find_named_files(&build.join("CMakeFiles"), file_name);
+        assert_eq!(files.len(), 1, "expected one {language} compiler record");
+        let record = fs::read_to_string(&files[0]).expect("read CMake compiler record");
+        let compiler = cmake_assignment(&record, &format!("CMAKE_{language}_COMPILER"));
+        let compiler_id = cmake_assignment(&record, &format!("CMAKE_{language}_COMPILER_ID"));
+        let compiler_version =
+            cmake_assignment(&record, &format!("CMAKE_{language}_COMPILER_VERSION"));
+        writeln!(
+            manifest,
+            "{language}\t{compiler}\t{compiler_id}\t{compiler_version}"
+        )
+        .expect("writing to a String cannot fail");
+    }
+    manifest
+}
+
+fn find_named_files(root: &Path, file_name: &str) -> Vec<PathBuf> {
+    let mut pending = vec![root.to_path_buf()];
+    let mut matches = Vec::new();
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(directory).expect("read CMake metadata directory") {
+            let path = entry.expect("CMake metadata entry").path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.file_name().and_then(OsStr::to_str) == Some(file_name) {
+                matches.push(path);
+            }
+        }
+    }
+    matches.sort_unstable();
+    matches
+}
+
+fn cmake_assignment<'a>(record: &'a str, key: &str) -> &'a str {
+    let prefix = format!("set({key} \"");
+    record
+        .lines()
+        .find_map(|line| line.strip_prefix(&prefix)?.strip_suffix("\")"))
+        .unwrap_or_else(|| panic!("missing CMake compiler identity field {key}"))
+}
+
+fn normalized_blake3(text: &str, source: &Path, build: &Path) -> String {
+    let normalized = normalize_path_text(text, source, build);
+    blake3::hash(normalized.as_bytes()).to_hex().to_string()
+}
+
+fn normalized_json_blake3(text: &str, source: &Path, build: &Path) -> String {
+    let mut value: Value = serde_json::from_str(text).expect("valid JSON for normalization");
+    normalize_json_strings(&mut value, source, build);
+    let encoded = serde_json::to_vec(&value).expect("serialize normalized JSON");
+    blake3::hash(&encoded).to_hex().to_string()
+}
+
+fn normalize_json_strings(value: &mut Value, source: &Path, build: &Path) {
+    match value {
+        Value::String(text) => *text = normalize_path_text(text, source, build),
+        Value::Array(values) => {
+            for value in values {
+                normalize_json_strings(value, source, build);
+            }
+        }
+        Value::Object(values) => {
+            for value in values.values_mut() {
+                normalize_json_strings(value, source, build);
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
+fn normalize_path_text(text: &str, source: &Path, build: &Path) -> String {
+    let mut normalized = text.replace('\\', "/");
+    let mut paths = [
+        (source.to_string_lossy().replace('\\', "/"), "$SOURCE"),
+        (build.to_string_lossy().replace('\\', "/"), "$BUILD"),
+    ];
+    paths.sort_unstable_by(|left, right| right.0.len().cmp(&left.0.len()));
+    for (path, replacement) in paths {
+        normalized = normalized.replace(&path, replacement);
+    }
+    normalized
+}
+
+fn git(source: &Path, args: &[&str]) -> String {
+    output_text(
+        git_command().arg("-C").arg(source).args(args),
+        "inspect llama.cpp source",
+    )
+}
+
+fn git_command() -> Command {
+    let mut git = command("git");
+    for (key, _) in env::vars_os() {
+        if key.to_string_lossy().starts_with("GIT_") {
+            git.env_remove(key);
+        }
+    }
+    git
+}
+
+fn command(program: &str) -> Command {
+    Command::new(program)
+}
+
+fn output(command: &mut Command, operation: &str) -> Output {
+    let output = command
+        .output()
+        .unwrap_or_else(|error| panic!("{operation}: {error}"));
+    assert!(
+        output.status.success(),
+        "{operation} failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+}
+
+fn output_text(command: &mut Command, operation: &str) -> String {
+    String::from_utf8(output(command, operation).stdout).expect("tool output is UTF-8")
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut encoded = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        write!(encoded, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    encoded
+}

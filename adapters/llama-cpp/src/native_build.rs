@@ -1,0 +1,121 @@
+include!(concat!(env!("OUT_DIR"), "/native_build_evidence.rs"));
+
+/// Audited evidence for the exact pinned native build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NativeBuildEvidence;
+
+impl NativeBuildEvidence {
+    /// Returns the exact pinned source commit.
+    #[must_use]
+    pub const fn source_commit(self) -> &'static str {
+        SOURCE_COMMIT
+    }
+
+    /// Returns the exact pinned source tree.
+    #[must_use]
+    pub const fn source_tree(self) -> &'static str {
+        SOURCE_TREE
+    }
+
+    /// Returns the exact pinned Git-manifest digest.
+    #[must_use]
+    pub const fn source_manifest_sha256(self) -> &'static str {
+        SOURCE_MANIFEST_SHA256
+    }
+
+    /// Returns the exact pinned upstream-license digest.
+    #[must_use]
+    pub const fn license_sha256(self) -> &'static str {
+        LICENSE_SHA256
+    }
+
+    /// Returns the frozen upstream build number.
+    #[must_use]
+    pub const fn build_number(self) -> u32 {
+        BUILD_NUMBER
+    }
+
+    /// Returns the selected native configuration.
+    #[must_use]
+    pub const fn configuration(self) -> &'static str {
+        CONFIGURATION
+    }
+
+    /// Returns the native Cargo target triple.
+    #[must_use]
+    pub const fn target(self) -> &'static str {
+        TARGET
+    }
+
+    /// Returns the portable single-configuration generator.
+    #[must_use]
+    pub const fn generator(self) -> &'static str {
+        GENERATOR
+    }
+
+    /// Returns the `Ninja` version used to construct the native closure.
+    #[must_use]
+    pub const fn ninja_version(self) -> &'static str {
+        NINJA_VERSION
+    }
+
+    /// Returns the number of static archives in the built closure.
+    #[must_use]
+    pub const fn static_archives(self) -> usize {
+        STATIC_ARCHIVES
+    }
+
+    /// Returns the number of audited native compile units.
+    #[must_use]
+    pub const fn compile_units(self) -> usize {
+        COMPILE_UNITS
+    }
+
+    /// Returns the recorded C and C++ compiler paths, identities, and versions.
+    #[must_use]
+    pub const fn compiler_manifest(self) -> &'static str {
+        COMPILER_MANIFEST
+    }
+
+    /// Returns the SHA-256 digest of the compiled-source manifest.
+    #[must_use]
+    pub const fn compiled_source_manifest_sha256(self) -> &'static str {
+        COMPILED_SOURCE_MANIFEST_SHA256
+    }
+
+    /// Returns the exact static-archive path, size, and SHA-256 manifest.
+    #[must_use]
+    pub const fn archive_manifest(self) -> &'static str {
+        ARCHIVE_MANIFEST
+    }
+
+    /// Returns the SHA-256 digest of the static-archive manifest.
+    #[must_use]
+    pub const fn archive_manifest_sha256(self) -> &'static str {
+        ARCHIVE_MANIFEST_SHA256
+    }
+
+    /// Returns the normalized `BLAKE3` CMake-cache digest.
+    #[must_use]
+    pub const fn cache_digest(self) -> &'static str {
+        CACHE_DIGEST
+    }
+
+    /// Returns the normalized `BLAKE3` compile-command digest.
+    #[must_use]
+    pub const fn compile_commands_digest(self) -> &'static str {
+        COMPILE_COMMANDS_DIGEST
+    }
+
+    /// Returns the `CMake` version used to construct the native closure.
+    #[must_use]
+    pub const fn cmake_version(self) -> &'static str {
+        CMAKE_VERSION
+    }
+}
+
+/// Returns the audited build evidence generated before Rust compilation.
+#[must_use]
+pub const fn native_build_evidence() -> NativeBuildEvidence {
+    NativeBuildEvidence
+}
