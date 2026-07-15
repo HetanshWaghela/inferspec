@@ -227,6 +227,13 @@ jobs:
         run: |
           cmake --version
           ninja --version
+      - name: Select Windows native proof compiler
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          clang-cl --version
+          "CC=clang-cl" >> $env:GITHUB_ENV
+          "CXX=clang-cl" >> $env:GITHUB_ENV
       - name: Run llama.cpp adapter debug acceptance tests
         run: cargo test --manifest-path adapters/llama-cpp/Cargo.toml --all-features --locked
       - name: Run llama.cpp adapter release acceptance tests

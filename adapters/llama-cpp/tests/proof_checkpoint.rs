@@ -138,6 +138,34 @@ fn cmake_and_bridge_use_one_target_compatible_native_toolchain() {
     }
 }
 
+#[test]
+fn windows_ci_selects_the_reviewed_msvc_compatible_clang_toolchain() {
+    let workflow = include_str!("../../../.github/workflows/ci.yml");
+    for required in [
+        "Select Windows native proof compiler",
+        "if: runner.os == 'Windows'",
+        "clang-cl --version",
+        "CC=clang-cl",
+        "CXX=clang-cl",
+    ] {
+        assert!(
+            workflow.contains(required),
+            "Windows proof toolchain selection is missing {required}"
+        );
+    }
+    for forbidden in [
+        "/wd4244",
+        "CMAKE_COMPILE_WARNING_AS_ERROR=OFF",
+        "GGML_FATAL_WARNINGS=OFF",
+        "LLAMA_FATAL_WARNINGS=OFF",
+    ] {
+        assert!(
+            !workflow.contains(forbidden),
+            "Windows proof toolchain weakens warnings with {forbidden}"
+        );
+    }
+}
+
 fn path_test_digest(bytes: &[u8]) -> String {
     let digit = if bytes.windows(7).any(|window| window == b"release") {
         'b'
