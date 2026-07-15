@@ -1,8 +1,7 @@
 # llama.cpp b9986 defined-arithmetic candidate
 
-- **Status:** private local validation complete; the first remote run failed closed on
-  checkout-dependent source identity, and promotion remains corrected-rerun plus architect-review
-  gated
+- **Status:** `PAUSE`; remote source identity is corrected, but Linux x86_64 UBSan exposed a second
+  upstream undefined-behavior family outside the approved graph-size correction
 - **Task:** `A3-LLAMA-10`
 - **Base source:** unmodified llama.cpp `b9986` at
   `91c631b21d6e5d09e9c6659efdf6baeef5a44ddb`, tree
@@ -67,7 +66,8 @@ all checked-arithmetic limits, so no admitted request gains or loses capability.
 ## Source construction and identity boundary
 
 The tracked submodule stays at the exact clean base commit. The build creates a disposable detached
-worktree from that commit under Cargo's output directory, verifies the correction digest, applies it,
+worktree from that commit at a short deterministic system-temporary path keyed by Cargo's complete
+output identity, verifies the correction digest, applies it,
 proves that only `ggml/src/ggml.c` changed, verifies the corrected-file digest, and builds CMake from
 that effective source. After worktree creation, the complete tracked index is rematerialized with
 automatic line-ending conversion disabled, so source bytes and digests are identical on Linux,
@@ -142,13 +142,18 @@ before behavioral evidence. Linux and macOS reached the effective-diff check, wh
 submodule produced 7-character adaptive object-ID abbreviations while the reviewed local patch
 contained 9-character abbreviations. Windows failed earlier because clean-checkout CRLF conversion
 changed the working-tree `LICENSE` bytes. The corrected verifier uses complete diff object IDs and
-the canonical license blob. A corrected remote rerun remains required before promotion.
+the canonical license blob. Run `29419188905` passed those checks and all macOS execution, but
+Windows exposed excessive worktree nesting and Linux x86_64 UBSan stopped at an incompatible
+`ggml_vec_dot_t` indirect call. The staging path is corrected locally; the unsuppressed UBSan
+finding returns the candidate to `PAUSE` under the acceptance matrix.
 
 ## Residual risks
 
 The correction is InferSpec-maintained source delta until an equivalent reviewed upstream commit is
 available. ASan cannot prove absence of every memory defect, and native UBSan does not instrument
 Rust because official Rust UBSan support is unavailable. Windows execution remains remote-only on
-the current macOS host. Dormant dynamic-loader code and same-user filesystem authority remain the
+the current macOS host. Upstream issue `ggml-org/llama.cpp#6202` covers the wider trait-function
+cast family and has no reviewed fix; changing that family would create a broader source candidate
+than the exact correction approved here. Dormant dynamic-loader code and same-user filesystem authority remain the
 separately documented b9986 residuals. These limits must appear in the queue review and cannot be
 converted into stronger claims by a green local run.

@@ -1,7 +1,7 @@
 # First queue external-engine options
 
-- **Status:** Candle and the separately identified llama.cpp candidate are locally validated;
-  corrected remote portability rerun and first queue promotion decision remain pending
+- **Status:** Candle is validated; the separately identified llama.cpp candidate is `PAUSE` at the
+  remote unsuppressed-UBSan checkpoint
 - **Research snapshot:** 2026-07-13
 - **Decision owner:** InferSpec architect
 - **Governing plan:** `inferspec_final_flexible_plan.md`, first queue review after F-10
@@ -415,31 +415,31 @@ llama.cpp then supplies the more independent execution path and richer dispatch 
   upstream commit is available. Its exact patch and effective-source digests are part of dispatch
   identity and must change if the correction changes.
 - Local macOS arm64 and isolated Linux aarch64 runs are positive evidence. Initial remote run
-  `29416386832` failed closed in source-identity preflight. Linux and macOS exposed clone-dependent
-  adaptive Git object-ID abbreviations in the reviewed diff serialization; Windows exposed a
-  working-tree CRLF dependency in license hashing. The correction and both verifiers now use
-  complete diff object IDs and the canonical license blob. A corrected remote Linux x86_64, macOS,
-  and Windows rerun remains required, so execution and cross-architecture drift remain unverified.
-- Official Rust does not support UBSan instrumentation. The native C/C++ closure passes unsuppressed
-  UBSan, while the separate ASan job instruments the rebuilt Rust standard library, Rust code, and
-  native closure together. This boundary must not be overstated.
+  `29416386832` failed closed in source-identity preflight. Run `29419188905` passed the corrected
+  identity on every host, dependency policy, root and Candle gates, the ordinary Linux llama.cpp
+  closure, Linux ASan, and macOS debug and release execution. Windows exposed excessive disposable
+  worktree nesting; short deterministic system-temporary staging is implemented and awaits rerun.
+- Official Rust does not support UBSan instrumentation. Remote native C/C++ UBSan remained
+  unsuppressed and exposed an incompatible upstream trait-function indirect call. Upstream issue
+  `ggml-org/llama.cpp#6202` covers the wider cast family and has no reviewed correction or viable
+  forward pin. The separate ASan job passed across rebuilt Rust standard library, Rust code, and
+  native closure. This boundary must not be overstated.
 - Numerical comparison policy remains intentionally unavailable. No green engine result authorizes
   a tolerance, near-tie policy, cross-engine accusation, or change to profile v0.
 
 ## Smallest next human decision
 
 The original `CONTINUE` decision below has been exercised through the Candle review and the bounded
-llama.cpp candidate spike. The smallest next decision is whether to promote the exact private
-candidate as the future independent second-adapter direction, contingent on green configured remote
-portability jobs and acceptance of the documented source-maintenance obligation, or to request a
-different second-adapter investigation.
+llama.cpp candidate spike. The existing architect-owned policy now determines the next step: pause
+for a reviewed upstream trait-function correction or a newly reviewed viable pin. Promotion is not
+available while the unsuppressed sanitizer gate is red.
 
-Recommendation: keep Candle as the first stock proof path and promote the exact llama.cpp candidate
-as the second-adapter direction after remote Linux x86_64, macOS, and Windows evidence is green.
-This combination has the strongest useful implementation diversity while retaining strict source,
-artifact, callback, graph, protocol, and numerical boundaries. Transformers/PyTorch remains the
-best diagnostic fallback, but its Python/runtime surface and closer mainstream framework lineage
-make it a weaker independent second oracle.
+Recommendation: keep Candle as the validated first stock proof path and retain llama.cpp as the
+preferred independent second-adapter direction, but do not broaden the private patch or weaken
+UBSan. Resume only after a reviewed upstream closure can be locked and the complete source,
+artifact, graph, protocol, sanitizer, repeatability, and portability evidence is regenerated. A
+new human decision is required only to depart from that policy, for example by authorizing a much
+broader private trait-dispatch patch or choosing a different second-adapter investigation.
 
 This decision does not activate external-engine integration, numerical comparison policy, external
 publication, arbitrary model-file support, broader Gate A work, or any later phase.
@@ -481,9 +481,9 @@ promotion decision described above.
 
 ## A3 sanitizer checkpoint disposition
 
-- **Decision:** local candidate validation complete; queue promotion remains under review
-- **Completed evidence:** Candle proof spike; llama.cpp `A3-LLAMA-01` through `A3-LLAMA-10` on local
-  macOS arm64 and isolated Linux aarch64
+- **Decision:** `PAUSE` at the remote `A3-LLAMA-10` sanitizer checkpoint
+- **Completed evidence:** Candle proof spike; llama.cpp local macOS arm64 and isolated Linux
+  aarch64 checkpoint; remote ordinary Linux, ASan, and macOS execution
 - **Stock result:** unmodified b9986 still executes nonzero pointer arithmetic from a null pointer in
   `ggml_graph_nbytes` and remains a historical `PAUSE`
 - **Candidate result:** policy `b9986+inferspec.ggml-graph-size-defined-arithmetic.v1` replaces only
@@ -495,15 +495,17 @@ promotion decision described above.
 - **Scientific checkpoint:** 74 real-layout cases pass across alignment, bitset-word, hash-prime,
   and default-graph-size boundaries; graph signatures are unchanged; three fresh processes per mode
   are bitwise repeatable; uninstrumented and instrumented final logits are bitwise identical
-- **Sanitizers:** unsuppressed halt-on-first-error native UBSan and full Rust plus native ASan with
-  leak detection pass the complete Linux suite
+- **Sanitizers:** full Rust plus native ASan passes with leak detection; unsuppressed
+  halt-on-first-error Linux x86_64 UBSan exposes an incompatible `ggml_vec_dot_t` indirect call in
+  upstream `ggml-cpu.c:1243`
 - **Containment:** the disconnected Cargo-offline Linux suite passes; peak RSS is 39,528 KiB, 15.1
   percent of the 256 MiB review ceiling and 7.5 percent of the 512 MiB hard profile
 - **Upstream check:** official repository HEAD
   `f955e394bf94e01e5e36186d13c985727e5ef5b5` retains the same operation as of 2026-07-15; the two
   intervening commits are unrelated and no matching correction pull request was found
-- **Remaining evidence:** corrected remote Linux x86_64, macOS, and Windows behavioral execution;
-  initial run `29416386832` failed closed in source-identity preflight before those checks
+- **Remaining evidence:** a reviewed upstream trait-function correction or viable reviewed pin,
+  complete identity and scientific revalidation, and a green Windows rerun of the short source
+  staging policy
 - **Rejected:** suppressing the check, patching while retaining stock identity, or repinning only to
   make the gate green
 - **Not activated:** numerical cross-engine comparison, engine integration, later Gate A expansion,

@@ -1,8 +1,7 @@
 # A3 llama.cpp b9986 proof spike
 
-- **Status:** local `A3-LLAMA-10` validation complete for the separately identified private
-  candidate; initial remote run `29416386832` failed closed in source-identity preflight and a
-  corrected portability rerun remains pending
+- **Status:** `PAUSE` at `A3-LLAMA-10`; remote source identity and macOS execution pass, but
+  Linux x86_64 UBSan exposed an unresolved upstream trait-function cast family
 - **Task ID:** `A3-LLAMA-01` through `A3-LLAMA-10`
 - **Decision:** Prove the neutral seams with a pinned b9986 baseline, the exact defined-arithmetic
   correction, and separately identified graph instrumentation
@@ -79,8 +78,12 @@ Expected evidence:
 The primary behavioral command is necessary but not sufficient. Local completion also requires
 every format, clippy, warnings-denied documentation, dependency-policy, native
 cache/source/symbol, sanitizer, clean recursive-checkout, and available host execution gate in
-this contract. Initial remote run `29416386832` stopped at source-identity preflight before
-behavioral portability checks. A corrected remote Linux x86_64, macOS, and Windows rerun remains
+this contract. Initial remote run `29416386832` stopped at source-identity preflight. Run
+`29419188905` passed the corrected identity checks, all macOS execution, Linux ASan, and the
+ordinary Linux llama.cpp closure. Windows then failed because the disposable full worktree was
+nested beyond its legacy path limit; short system-temporary source staging is the reviewed fix.
+Linux x86_64 UBSan independently stopped at an incompatible upstream `ggml_vec_dot_t` indirect
+call. A Windows rerun and a reviewed upstream sanitizer correction or newly reviewed pin remain
 required before promotion.
 
 Do not:

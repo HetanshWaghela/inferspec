@@ -1,7 +1,7 @@
 # llama.cpp b9986 candidate spike evidence
 
-- **Disposition:** local proof checkpoint complete; corrected remote rerun and queue promotion
-  remain pending
+- **Disposition:** `PAUSE` at the remote sanitizer checkpoint; local proof evidence remains valid,
+  but `A3-LLAMA-10` and queue promotion are incomplete
 - **Task:** `A3-LLAMA-01` through `A3-LLAMA-10`
 - **Evidence date:** 2026-07-15
 - **Source policy:** `b9986+inferspec.ggml-graph-size-defined-arithmetic.v1`
@@ -16,7 +16,9 @@
 
 The tracked llama.cpp submodule remains clean at the exact base commit and tree. The build verifies
 the base URL, commit, tree, tracked-source manifest, and license, then creates a disposable detached
-worktree under Cargo's output directory. It rematerializes the complete tracked index with automatic
+worktree at a short deterministic system-temporary path keyed by Cargo's complete output identity.
+Native build output and generated evidence remain under Cargo's output directory. The build
+rematerializes the complete tracked index with automatic
 line-ending conversion disabled, verifies the exact correction bytes, applies the correction, proves
 that only `ggml/src/ggml.c` changed, verifies the canonical diff and corrected-file digests, and
 builds from that effective source. The disposable worktree is removed after native evidence is
@@ -65,7 +67,7 @@ protocol, capability, comparison, or tolerance rule changed.
 
 ## Behavioral and scientific evidence
 
-The complete adapter suite passes 31 tests: 18 library tests, one native-build contract test, two
+The complete adapter suite passes 32 tests: 18 library tests, one native-build contract test, three
 proof-checkpoint tests, and ten subprocess protocol tests. Doc-tests also pass. The suite covers:
 
 - deterministic GGUF generation and independent parser validation;
@@ -96,8 +98,8 @@ CMake 3.25.1, and Ninja 1.11.1.
 
 - Native UBSan used `-fsanitize=undefined -fno-sanitize-recover=all
   -fno-omit-frame-pointer -g`, explicit `libubsan`, and
-  `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`. The complete 31-test suite and doc-tests passed
-  with no suppression or recovery.
+  `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`. The then-current 31-test suite and doc-tests
+  passed with no suppression or recovery in that isolated aarch64 environment.
 - Full ASan used nightly Rust 1.99.0 `daf2e5e18`, `-Zbuild-std`, Rust
   `-Zsanitizer=address`, native address instrumentation, leak detection, stack-use-after-return
   detection, strict string checks, abort, and halt-on-first-error. The complete suite and doc-tests
@@ -151,8 +153,12 @@ authorized remote run, `29416386832`, failed closed before behavioral execution.
 rejected clone-dependent adaptive object-ID abbreviations in the patch-header serialization;
 Windows rejected the platform-converted working-tree `LICENSE` digest. The correction artifact and
 both verifiers now require complete 40-hex object IDs, and license identity uses the canonical Git
-blob. A corrected remote rerun remains required, so Windows and remote cross-architecture behavioral
-evidence are still explicitly unverified.
+blob. The next run, `29419188905`, passed dependency policy, root and Candle quality gates, the full
+llama.cpp quality and containment job, Linux ASan, and macOS debug and release execution. Windows
+reached the llama.cpp build but its disposable worktree exceeded the legacy path limit; source
+staging now uses the short temporary path above and needs a remote rerun. Linux x86_64 UBSan reached
+model execution and correctly stopped at an upstream indirect call through the incompatible
+`ggml_vec_dot_t` cast in `ggml-cpu.c:1243`. That finding is unresolved.
 
 ## Final audit and remaining risks
 
@@ -160,14 +166,17 @@ The final review covered the diff, arithmetic equivalence, overflow behavior, so
 identity, worktree cleanup, line-ending determinism, generated-artifact boundaries, sanitizer
 settings, numerical invariants, scope, security, and regression surface. It found and corrected a
 missing final overhead overflow guard, platform-dependent effective-source line endings, a
-directory-level patch rerun trigger, and tracked unified-diff whitespace. No unresolved defect
-remains in the local proof checkpoint.
+directory-level patch rerun trigger, tracked unified-diff whitespace, and Windows worktree nesting.
+Remote UBSan then exposed the unresolved upstream trait-function cast family described below.
 
 Residual risks are:
 
-- InferSpec must maintain the exact correction until an equivalent reviewed upstream change exists;
-- remote Linux x86_64, macOS, and Windows behavioral jobs remain unexecuted after the initial
-  source-identity preflight failed closed, and the corrected rerun remains pending;
+- InferSpec must maintain the exact graph-size correction until an equivalent reviewed upstream
+  change exists;
+- Windows execution of the short source-staging policy still requires a remote rerun;
+- upstream issue `ggml-org/llama.cpp#6202` recorded incompatible indirect trait-function calls in
+  2024 and was closed only by stale automation. Current b9986 and live upstream retain the cast
+  family, so no reviewed forward pin closes the unsuppressed Linux x86_64 UBSan gate;
 - ASan and native UBSan do not prove absence of every memory or undefined-behavior defect;
 - dormant upstream dynamic-loader code and same-user host filesystem authority remain trusted-build
   risks;

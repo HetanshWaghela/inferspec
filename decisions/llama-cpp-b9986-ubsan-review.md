@@ -1,6 +1,7 @@
 # llama.cpp b9986 UBSan review
 
-- **Status:** historical `PAUSE`; superseded only for the separately identified private candidate
+- **Status:** `PAUSE`; the approved graph-size candidate removes the first finding, but remote
+  Linux x86_64 exposed a second upstream undefined-behavior family
 - **Task:** `A3-LLAMA-10`
 - **Source under test:** unmodified llama.cpp `b9986` at
   `91c631b21d6e5d09e9c6659efdf6baeef5a44ddb`
@@ -17,6 +18,27 @@ matrix, and validation result are recorded in
 This historical review remains authoritative for the behavior of untouched stock b9986 and for why
 a suppression was rejected. The later approval does not relabel corrected code as stock, alter the
 recorded finding, or authorize publication, an upstream issue, a pull request, or a remote push.
+
+## Remote candidate follow-up
+
+GitHub Actions run `29419188905` executed the exact defined-arithmetic candidate under Clang 18
+with unsuppressed halt-on-first-error UBSan. Model execution stopped in `ggml-cpu.c:1243` when
+`ggml_vec_dot_f32`, whose parameters use typed `const float *` pointers, was invoked through
+`ggml_vec_dot_t`, whose corresponding parameters are `const void *`. C permits conversion between
+function pointer types but calling through an incompatible type is undefined behavior.
+
+This is part of a wider upstream trait-function cast family, not one isolated F32 call. The b9986
+ggml source contains 58 explicit casts across `ggml_vec_dot_t`, `ggml_from_float_t`, and
+`ggml_to_float_t`. Upstream issue `#6202` reported both vector-dot and row-conversion instances in
+2024 and was closed only by stale automation, without a linked correction. Tags b9986, b9987,
+b9999, b10020, and current upstream retain the casts. A backward pin before their introduction
+would discard roughly 9,195 commits and change thousands of files, so it is not a viable reviewed
+proof baseline.
+
+The approved graph-size patch does not authorize a second, broader trait-dispatch source patch.
+Patching only the first F32 call is not a valid closure because halt-on-first-error may reveal the
+next incompatible indirect call. UBSan remains unsuppressed, and this checkpoint returns to the
+architect-approved pause-for-upstream-fix policy.
 
 ## Outcome
 
