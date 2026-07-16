@@ -161,6 +161,12 @@ impl NativeBuildEvidence {
         BRIDGE_COMPILER_MANIFEST
     }
 
+    /// Returns the newline-delimited system libraries explicitly requested by the build script.
+    #[must_use]
+    pub const fn system_link_libraries(self) -> &'static str {
+        SYSTEM_LINK_LIBRARIES
+    }
+
     /// Returns the normalized bridge compile-policy and compiler-argument manifest.
     #[must_use]
     pub const fn bridge_flags(self) -> &'static str {

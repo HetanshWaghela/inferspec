@@ -387,7 +387,21 @@ fn three_fresh_processes_per_mode_are_repeatable_and_instrumentation_neutral() {
         &instrumented_identity.dispatch_json,
     ] {
         let dispatch: serde_json::Value = serde_json::from_slice(dispatch).unwrap();
-        assert_eq!(dispatch["version"], 1);
+        assert_eq!(dispatch["version"], 2);
+        let expected_system_links = if cfg!(all(target_os = "windows", target_env = "msvc")) {
+            "advapi32\n"
+        } else if cfg!(target_vendor = "apple")
+            || cfg!(target_os = "freebsd")
+            || cfg!(target_os = "openbsd")
+        {
+            "c++\n"
+        } else {
+            "stdc++\n"
+        };
+        assert_eq!(
+            dispatch["explicit_system_link_libraries"],
+            expected_system_links
+        );
         assert_eq!(
             dispatch["source_policy"],
             "b9986+inferspec.ggml-graph-size-defined-arithmetic.v1"

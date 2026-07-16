@@ -59,6 +59,7 @@ struct DispatchIdentity {
     bridge_source_manifest_sha256: String,
     bridge_archive_manifest_sha256: String,
     bridge_compiler_manifest: String,
+    explicit_system_link_libraries: String,
     bridge_flags_sha256: String,
     rust_compiler: String,
     rust_target: String,
@@ -141,7 +142,7 @@ fn build_identity(mode: ExecutionModeIdentity) -> IdentityEvidence {
     let executable_bytes = fs::read(&executable).expect("adapter binary is readable");
     let dispatch = DispatchIdentity {
         schema: "inferspec.llama-cpp-dispatch".to_owned(),
-        version: 1,
+        version: 2,
         mode: mode_name.to_owned(),
         adapter_id: adapter_id.to_owned(),
         evaluator_id: evaluator_id.to_owned(),
@@ -167,6 +168,7 @@ fn build_identity(mode: ExecutionModeIdentity) -> IdentityEvidence {
         bridge_source_manifest_sha256: native.bridge_source_manifest_sha256().to_owned(),
         bridge_archive_manifest_sha256: native.bridge_archive_manifest_sha256().to_owned(),
         bridge_compiler_manifest: native.bridge_compiler_manifest().to_owned(),
+        explicit_system_link_libraries: native.system_link_libraries().to_owned(),
         bridge_flags_sha256: native.bridge_flags_sha256().to_owned(),
         rust_compiler,
         rust_target,

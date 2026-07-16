@@ -186,6 +186,28 @@ fn windows_ci_selects_the_reviewed_msvc_compatible_clang_toolchain() {
     }
 }
 
+#[test]
+fn windows_registry_import_boundary_is_exact_and_recorded() {
+    let build = include_str!("../build.rs");
+    for required in [
+        "fn system_link_libraries",
+        "target.ends_with(\"-windows-msvc\")",
+        "&[\"advapi32\"]",
+        "SYSTEM_LINK_LIBRARIES",
+    ] {
+        assert!(
+            build.contains(required),
+            "Windows registry import boundary is missing {required}"
+        );
+    }
+    assert_eq!(build.matches("\"advapi32\"").count(), 1);
+    assert_eq!(
+        build.matches("cargo:rustc-link-lib=dylib=").count(),
+        1,
+        "all explicit system-library links must flow through the audited manifest"
+    );
+}
+
 fn path_test_digest(bytes: &[u8]) -> String {
     let digit = if bytes.windows(7).any(|window| window == b"release") {
         'b'

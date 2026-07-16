@@ -45,6 +45,7 @@ fn pinned_native_build_is_exact_portable_and_static() {
             .contains("inferspec_llama_bridge")
     );
     assert!(!evidence.bridge_compiler_manifest().is_empty());
+    assert_system_link_contract(evidence);
     for required in [
         "c++17",
         "cxx-exceptions;extern-c-may-throw",
@@ -87,6 +88,20 @@ fn pinned_native_build_is_exact_portable_and_static() {
     }
 
     assert_candidate_protocol_identity();
+}
+
+fn assert_system_link_contract(evidence: NativeBuildEvidence) {
+    let expected = if evidence.target().ends_with("-windows-msvc") {
+        "advapi32\n"
+    } else if evidence.target().contains("apple")
+        || evidence.target().contains("freebsd")
+        || evidence.target().contains("openbsd")
+    {
+        "c++\n"
+    } else {
+        "stdc++\n"
+    };
+    assert_eq!(evidence.system_link_libraries(), expected);
 }
 
 fn assert_bridge_exception_contract(evidence: NativeBuildEvidence) {

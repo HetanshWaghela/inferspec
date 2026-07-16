@@ -41,6 +41,7 @@ struct BridgeEvidence {
     archive_manifest: String,
     archive_manifest_sha256: String,
     compiler_manifest: String,
+    system_link_libraries: String,
     flags: String,
     flags_sha256: String,
 }
@@ -207,6 +208,7 @@ fn main() {
          pub(super) const BRIDGE_ARCHIVE_MANIFEST: &str = {bridge_archive_manifest:?};\n\
          pub(super) const BRIDGE_ARCHIVE_MANIFEST_SHA256: &str = {bridge_archive_manifest_sha256:?};\n\
          pub(super) const BRIDGE_COMPILER_MANIFEST: &str = {bridge_compiler_manifest:?};\n\
+         pub(super) const SYSTEM_LINK_LIBRARIES: &str = {system_link_libraries:?};\n\
          pub(super) const BRIDGE_FLAGS: &str = {bridge_flags:?};\n\
          pub(super) const BRIDGE_FLAGS_SHA256: &str = {bridge_flags_sha256:?};\n\
          pub(super) const CACHE_DIGEST: &str = {cache_digest:?};\n\
@@ -218,6 +220,7 @@ fn main() {
         bridge_archive_manifest = bridge.archive_manifest,
         bridge_archive_manifest_sha256 = bridge.archive_manifest_sha256,
         bridge_compiler_manifest = bridge.compiler_manifest,
+        system_link_libraries = bridge.system_link_libraries,
         bridge_flags = bridge.flags,
         bridge_flags_sha256 = bridge.flags_sha256,
     );
@@ -583,11 +586,11 @@ fn compile_bridge(
     for library in ["llama", "ggml", "ggml-cpu", "ggml-base"] {
         println!("cargo:rustc-link-lib=static={library}");
     }
-    if target.contains("apple") || target.contains("freebsd") || target.contains("openbsd") {
-        println!("cargo:rustc-link-lib=dylib=c++");
-    } else if !target.ends_with("-windows-msvc") {
-        println!("cargo:rustc-link-lib=dylib=stdc++");
+    let system_link_libraries = system_link_libraries(target);
+    for library in system_link_libraries {
+        println!("cargo:rustc-link-lib=dylib={library}");
     }
+    let system_link_libraries = format!("{}\n", system_link_libraries.join("\n"));
 
     BridgeEvidence {
         compile_units: 1,
@@ -596,8 +599,19 @@ fn compile_bridge(
         archive_manifest_sha256: sha256(archive_manifest.as_bytes()),
         archive_manifest,
         compiler_manifest,
+        system_link_libraries,
         flags_sha256: sha256(flags.as_bytes()),
         flags,
+    }
+}
+
+fn system_link_libraries(target: &str) -> &'static [&'static str] {
+    if target.ends_with("-windows-msvc") {
+        &["advapi32"]
+    } else if target.contains("apple") || target.contains("freebsd") || target.contains("openbsd") {
+        &["c++"]
+    } else {
+        &["stdc++"]
     }
 }
 
