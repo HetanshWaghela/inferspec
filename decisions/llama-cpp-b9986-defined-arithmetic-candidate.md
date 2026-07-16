@@ -95,6 +95,10 @@ The build and dispatch records must include all of the following:
 - the corrected `ggml/src/ggml.c` digest;
 - compiled-source, compiler, flags, cache, command, archive, bridge, Rust, binary, and graph-signature
   identities already required by the spike;
+- dispatch identity schema v2's deterministic, newline-terminated
+  `explicit_system_link_libraries` manifest. It records `advapi32` for `windows-msvc`; `c++` for
+  Apple, FreeBSD, and OpenBSD; and `stdc++` for other supported targets. It records only direct
+  build-script requests, not the final executable's complete transitive imported-library closure;
 - adapter and evaluator identifiers that say `b9986` plus the graph-size correction and do not say
   `stock` or imply unmodified upstream source.
 
@@ -125,8 +129,8 @@ Acceptance coverage is activated before build orchestration changes. Promotion r
 7. **Build closure:** compile-command and cache audits retain portable CPU-only, static, no-fast-math,
    no host-ISA tuning, no accelerator, no RPC, no server, and no network assumptions.
 8. **Portability:** local macOS and isolated Linux equivalents pass. Configured Linux x86_64,
-   macOS, and Windows CI jobs remain required remote evidence. Initial run `29416386832` stopped at
-   source-identity preflight, so it supplies no behavioral portability evidence.
+   macOS, and Windows CI jobs remain required remote evidence. The complete fail-closed remote
+   sequence and final Windows result are recorded below.
 9. **Fresh checkout:** a recursive disposable checkout reproduces source verification, candidate
    construction, formatting, tests, documentation, and policy checks without using untracked state.
 10. **Audit:** a final diff, source-identity, overflow, cleanup, determinism, security, scope, and
@@ -137,23 +141,38 @@ signatures, fixture outputs, comparison policy, capability claims, or the mathem
 
 The local acceptance result is recorded in
 [`llama-cpp-b9986-spike-evidence.md`](llama-cpp-b9986-spike-evidence.md). All locally executable
-items pass. The first authorized remote run, GitHub Actions run `29416386832`, rejected every job
-before behavioral evidence. Linux and macOS reached the effective-diff check, where the shallow
-submodule produced 7-character adaptive object-ID abbreviations while the reviewed local patch
-contained 9-character abbreviations. Windows failed earlier because clean-checkout CRLF conversion
-changed the working-tree `LICENSE` bytes. The corrected verifier uses complete diff object IDs and
-the canonical license blob. Run `29419188905` passed those checks and all macOS execution, but
-Windows exposed excessive worktree nesting and Linux x86_64 UBSan stopped at an incompatible
-`ggml_vec_dot_t` indirect call. The staging path is corrected locally; the unsuppressed UBSan
-finding returns the candidate to `PAUSE` under the acceptance matrix.
+items pass. Remote portability then proceeded through a fail-closed sequence. Run `29416386832`
+rejected clone-dependent source identity. Run `29419188905` corrected that identity and exposed
+Windows legacy-path overflow plus the Linux x86_64 UBSan trait-call failure. Run `29421734857`
+validated short source staging but selected GNU-style `.a` archives on Windows. Run `29423845985`
+selected MSVC `.lib` archives, but `cl.exe` failed on upstream conversion warnings promoted by
+`/WX`. Run `29425075874` selected clang-cl but reached the bridge with C++ exceptions disabled. Run
+`29475731573` compiled the bridge with audited `/EHs` and correct `.lib` archives, then failed the
+final Rust link because `advapi32.lib` was absent from the manually linked static closure.
+
+Run `29477859607` at commit `2a57aed1770938eeab7c17ff678c5e511bcd903b` completed with seven green
+jobs and only the known UBSan job red. Windows job `87554683301` used clang-cl 20.1.8 targeting
+`x86_64-pc-windows-msvc`, passed the exact `.lib` archive contract and Advapi32 boundary test,
+linked without unresolved symbols or other `LNK` diagnostics, and passed the complete 36-test suite
+in both debug and release. Dispatch identity schema v2 records the direct `advapi32` request in
+`explicit_system_link_libraries`. The unsuppressed Linux x86_64 UBSan job reported exactly the known
+runtime error at `ggml-cpu.c:1243:21` through `ggml_vec_dot_f32`, with no new sanitizer class. The
+candidate therefore remains `PAUSE` under the unchanged sanitizer acceptance condition.
 
 ## Residual risks
 
-The correction is InferSpec-maintained source delta until an equivalent reviewed upstream commit is
-available. ASan cannot prove absence of every memory defect, and native UBSan does not instrument
+The correction is an InferSpec-maintained source delta until an equivalent reviewed upstream commit
+is available. ASan cannot prove absence of every memory defect, and native UBSan does not instrument
 Rust because official Rust UBSan support is unavailable. Windows execution remains remote-only on
-the current macOS host. Upstream issue `ggml-org/llama.cpp#6202` covers the wider trait-function
-cast family and has no reviewed fix; changing that family would create a broader source candidate
-than the exact correction approved here. Dormant dynamic-loader code and same-user filesystem authority remain the
-separately documented b9986 residuals. These limits must appear in the queue review and cannot be
-converted into stronger claims by a green local run.
+the current macOS host and uses clang-cl with the MSVC ABI rather than the `cl.exe` frontend. Hosted
+Windows tool versions may drift, but the exact identity is recorded. Dispatch identity schema v2's
+explicit system-link manifest is not a complete transitive imported-DLL audit. Upstream issue
+`ggml-org/llama.cpp#6202` covers the wider trait-function cast family and has no linked correction.
+As observed at 2026-07-16T07:21:55Z, official master
+`5839ba352471b2a7b45e7ba401619a6896f10f8b` and latest release b10038 at
+`a320cbfcb7056b7b81fb854d97fe01d0ea77c4b5` had byte-identical relevant source and retained all 58
+casts: three `ggml_vec_dot_t`, 28 `ggml_from_float_t`, and 27 `ggml_to_float_t`. Changing that family
+would create a broader source candidate than the exact correction approved here. Dormant
+dynamic-loader code and same-user filesystem authority remain the separately documented b9986
+residuals. These limits must appear in the queue review and cannot be converted into stronger claims
+by a green portability run.

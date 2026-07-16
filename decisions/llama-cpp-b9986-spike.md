@@ -1,7 +1,8 @@
 # A3 llama.cpp b9986 proof spike
 
-- **Status:** `PAUSE` at `A3-LLAMA-10`; remote source identity and macOS execution pass, but
-  Linux x86_64 UBSan exposed an unresolved upstream trait-function cast family
+- **Status:** `PAUSE` at `A3-LLAMA-10`; remote source identity and Linux, macOS, and Windows
+  portability execution pass, but Linux x86_64 UBSan exposes an unresolved upstream trait-function
+  cast family
 - **Task ID:** `A3-LLAMA-01` through `A3-LLAMA-10`
 - **Decision:** Prove the neutral seams with a pinned b9986 baseline, the exact defined-arithmetic
   correction, and separately identified graph instrumentation
@@ -78,13 +79,23 @@ Expected evidence:
 The primary behavioral command is necessary but not sufficient. Local completion also requires
 every format, clippy, warnings-denied documentation, dependency-policy, native
 cache/source/symbol, sanitizer, clean recursive-checkout, and available host execution gate in
-this contract. Initial remote run `29416386832` stopped at source-identity preflight. Run
-`29419188905` passed the corrected identity checks, all macOS execution, Linux ASan, and the
-ordinary Linux llama.cpp closure. Windows then failed because the disposable full worktree was
-nested beyond its legacy path limit; short system-temporary source staging is the reviewed fix.
-Linux x86_64 UBSan independently stopped at an incompatible upstream `ggml_vec_dot_t` indirect
-call. A Windows rerun and a reviewed upstream sanitizer correction or newly reviewed pin remain
-required before promotion.
+this contract. Remote portability proceeded through a fail-closed sequence. Run `29416386832`
+rejected clone-dependent source identity. Run `29419188905` corrected that identity and exposed
+Windows legacy-path overflow plus the Linux x86_64 UBSan trait-call failure. Run `29421734857`
+validated short source staging but selected GNU-style `.a` archives on Windows. Run `29423845985`
+selected MSVC `.lib` archives, but `cl.exe` failed on upstream conversion warnings promoted by
+`/WX`. Run `29425075874` selected clang-cl but reached the project bridge with C++ exceptions
+disabled. Run `29475731573` compiled the bridge with audited `/EHs` and correct `.lib` archives,
+then failed the final Rust link because `advapi32.lib` was absent from the manually linked static
+closure.
+
+Run `29477859607` at commit `2a57aed1770938eeab7c17ff678c5e511bcd903b` completed with seven green
+jobs and only the known UBSan job red. Windows job `87554683301` used clang-cl 20.1.8 targeting
+`x86_64-pc-windows-msvc`, passed the exact `.lib` archive contract and Advapi32 boundary test,
+linked without unresolved symbols or other `LNK` diagnostics, and passed all 36 tests in both debug
+and release. Linux x86_64 UBSan reported exactly one known runtime error at `ggml-cpu.c:1243:21`
+through `ggml_vec_dot_f32`, with no new sanitizer class. A reviewed upstream sanitizer correction
+or newly reviewed pin remains required before promotion.
 
 Do not:
 
@@ -383,8 +394,12 @@ required project static archives.
 Build identity includes the submodule commit/tree/source manifest/license digests, CMake version,
 generator, normalized cache and `compile_commands.json` digests, compiled-source manifest, compiler
 paths and versions, complete flags, static-library digests, Rust lock/feature/source digests, final
-executable digest, linked-library inspection, and target triple. Repository and build prefixes are
-normalized before identity hashing; raw path-bearing digests remain evidence only.
+executable digest, linked-library inspection, and target triple. Dispatch identity schema v2 adds
+the deterministic, newline-terminated `explicit_system_link_libraries` manifest. It records
+`advapi32` for `windows-msvc`; `c++` for Apple, FreeBSD, and OpenBSD; and `stdc++` for other
+supported targets. This field records direct build-script requests, not the final executable's
+complete transitive imported-library closure. Repository and build prefixes are normalized before
+identity hashing; raw path-bearing digests remain evidence only.
 
 The upstream static closure remains broad even with features disabled. Compile-unit, final-symbol,
 and linked-object manifests record it explicitly. Adapter and bridge reference guards reject loader,

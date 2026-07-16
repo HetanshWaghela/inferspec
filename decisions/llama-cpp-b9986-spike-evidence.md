@@ -3,7 +3,7 @@
 - **Disposition:** `PAUSE` at the remote sanitizer checkpoint; local proof evidence remains valid,
   but `A3-LLAMA-10` and queue promotion are incomplete
 - **Task:** `A3-LLAMA-01` through `A3-LLAMA-10`
-- **Evidence date:** 2026-07-15
+- **Evidence date:** 2026-07-16
 - **Source policy:** `b9986+inferspec.ggml-graph-size-defined-arithmetic.v1`
 - **Base commit:** `91c631b21d6e5d09e9c6659efdf6baeef5a44ddb`
 - **Base tree:** `17e857349a47a0010e494c4fb8cca692a68bd1e1`
@@ -41,6 +41,11 @@ instrumented evaluator = llama.cpp-b9986-plus-graph-size-fix-cb-eval-f32.v1
 
 The command-line executable ending in `stock` remains only a compatibility name for no-callback
 execution. Protocol and dispatch evidence identify that mode as uninstrumented candidate execution.
+Dispatch identity schema v2 adds `explicit_system_link_libraries`, a deterministic,
+newline-terminated manifest of system libraries requested directly by the build script. It records
+`advapi32` for `windows-msvc`; `c++` for Apple, FreeBSD, and OpenBSD; and `stdc++` for other
+supported targets. This field records the explicit build-script link boundary, not the final
+executable's complete transitive imported-library closure.
 
 ## Mathematical and layout validation
 
@@ -67,7 +72,7 @@ protocol, capability, comparison, or tolerance rule changed.
 
 ## Behavioral and scientific evidence
 
-The complete adapter suite passes 32 tests: 18 library tests, one native-build contract test, three
+The complete adapter suite passes 36 tests: 18 library tests, one native-build contract test, seven
 proof-checkpoint tests, and ten subprocess protocol tests. Doc-tests also pass. The suite covers:
 
 - deterministic GGUF generation and independent parser validation;
@@ -147,18 +152,22 @@ A recursive disposable checkout of the final commit initializes the exact submod
 source and candidate verification, formatting, workflow lint, the locked root suite, and the locked
 llama.cpp suite without untracked state. The checkout is removed after validation.
 
-Local macOS arm64 and isolated Linux aarch64 therefore pass. The workflow is configured for Linux
-x86_64, macOS, and Windows source verification plus debug and release execution. The first
-authorized remote run, `29416386832`, failed closed before behavioral execution. Linux and macOS
-rejected clone-dependent adaptive object-ID abbreviations in the patch-header serialization;
-Windows rejected the platform-converted working-tree `LICENSE` digest. The correction artifact and
-both verifiers now require complete 40-hex object IDs, and license identity uses the canonical Git
-blob. The next run, `29419188905`, passed dependency policy, root and Candle quality gates, the full
-llama.cpp quality and containment job, Linux ASan, and macOS debug and release execution. Windows
-reached the llama.cpp build but its disposable worktree exceeded the legacy path limit; source
-staging now uses the short temporary path above and needs a remote rerun. Linux x86_64 UBSan reached
-model execution and correctly stopped at an upstream indirect call through the incompatible
-`ggml_vec_dot_t` cast in `ggml-cpu.c:1243`. That finding is unresolved.
+Local macOS arm64 and isolated Linux aarch64 therefore pass. Remote portability was exercised
+through a fail-closed sequence. Run `29416386832` rejected clone-dependent source identity. Run
+`29419188905` corrected that identity and exposed Windows legacy-path overflow plus the Linux x86_64
+UBSan trait-call failure. Run `29421734857` validated short source staging but selected GNU-style
+`.a` archives on Windows. Run `29423845985` selected MSVC `.lib` archives, but `cl.exe` failed on
+upstream conversion warnings promoted by `/WX`. Run `29425075874` selected clang-cl and reached the
+project bridge, where C++ exceptions were disabled. Run `29475731573` compiled the bridge with
+audited `/EHs` and correct `.lib` archives, then failed the final Rust link because the manually
+linked static closure omitted `advapi32.lib`.
+
+Run `29477859607` at commit `2a57aed1770938eeab7c17ff678c5e511bcd903b` completed with seven green
+jobs and only the known UBSan job red. Windows job `87554683301` used clang-cl 20.1.8 targeting
+`x86_64-pc-windows-msvc`, passed the exact `.lib` archive contract and Advapi32 boundary test,
+linked without unresolved symbols or other `LNK` diagnostics, and passed all 36 tests in both debug
+and release. The unsuppressed Linux x86_64 UBSan job reported exactly one known runtime error at
+`ggml-cpu.c:1243:21`, through `ggml_vec_dot_f32`; it exposed no new sanitizer class.
 
 ## Final audit and remaining risks
 
@@ -166,17 +175,25 @@ The final review covered the diff, arithmetic equivalence, overflow behavior, so
 identity, worktree cleanup, line-ending determinism, generated-artifact boundaries, sanitizer
 settings, numerical invariants, scope, security, and regression surface. It found and corrected a
 missing final overhead overflow guard, platform-dependent effective-source line endings, a
-directory-level patch rerun trigger, tracked unified-diff whitespace, and Windows worktree nesting.
-Remote UBSan then exposed the unresolved upstream trait-function cast family described below.
+directory-level patch rerun trigger, tracked unified-diff whitespace, Windows worktree nesting,
+archive-suffix selection, MSVC warning portability, clang-cl exception enablement, ambient CXX flag
+admission, and Advapi32 import linkage. Remote UBSan still exposes only the unresolved upstream
+trait-function cast family described below.
 
 Residual risks are:
 
 - InferSpec must maintain the exact graph-size correction until an equivalent reviewed upstream
   change exists;
-- Windows execution of the short source-staging policy still requires a remote rerun;
 - upstream issue `ggml-org/llama.cpp#6202` recorded incompatible indirect trait-function calls in
-  2024 and was closed only by stale automation. Current b9986 and live upstream retain the cast
-  family, so no reviewed forward pin closes the unsuppressed Linux x86_64 UBSan gate;
+  2024 and was closed only by stale automation, with no linked correction. As observed at
+  2026-07-16T07:21:55Z, official master `5839ba352471b2a7b45e7ba401619a6896f10f8b` and latest release
+  b10038 at `a320cbfcb7056b7b81fb854d97fe01d0ea77c4b5` had byte-identical relevant source and retained
+  all 58 explicit casts: three `ggml_vec_dot_t`, 28 `ggml_from_float_t`, and 27 `ggml_to_float_t`.
+  No reviewed forward fix or viable pin closes the unsuppressed Linux x86_64 UBSan gate;
+- Windows proof uses clang-cl with the MSVC ABI rather than the `cl.exe` frontend. Hosted-runner
+  tool versions may drift, but the exact compiler identity is recorded for each run;
+- `explicit_system_link_libraries` records direct build-script requests, not the final executable's
+  complete transitive imported-DLL closure;
 - ASan and native UBSan do not prove absence of every memory or undefined-behavior defect;
 - dormant upstream dynamic-loader code and same-user host filesystem authority remain trusted-build
   risks;

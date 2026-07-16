@@ -18,6 +18,8 @@ matrix, and validation result are recorded in
 This historical review remains authoritative for the behavior of untouched stock b9986 and for why
 a suppression was rejected. The later approval does not relabel corrected code as stock, alter the
 recorded finding, or authorize publication, an upstream issue, a pull request, or a remote push.
+Separate later authorization permitted pushing the proof branch and running CI; it did not authorize
+publication of the upstream finding or any broader integration.
 
 ## Remote candidate follow-up
 
@@ -27,13 +29,20 @@ with unsuppressed halt-on-first-error UBSan. Model execution stopped in `ggml-cp
 `ggml_vec_dot_t`, whose corresponding parameters are `const void *`. C permits conversion between
 function pointer types but calling through an incompatible type is undefined behavior.
 
+Run `29477859607` at commit `2a57aed1770938eeab7c17ff678c5e511bcd903b` confirmed the same result
+after Windows portability closure: seven jobs were green and only the unsuppressed UBSan job was
+red. UBSan reported exactly one known runtime error at `ggml-cpu.c:1243:21` through
+`ggml_vec_dot_f32`, with no new sanitizer class.
+
 This is part of a wider upstream trait-function cast family, not one isolated F32 call. The b9986
 ggml source contains 58 explicit casts across `ggml_vec_dot_t`, `ggml_from_float_t`, and
 `ggml_to_float_t`. Upstream issue `#6202` reported both vector-dot and row-conversion instances in
-2024 and was closed only by stale automation, without a linked correction. Tags b9986, b9987,
-b9999, b10020, and current upstream retain the casts. A backward pin before their introduction
-would discard roughly 9,195 commits and change thousands of files, so it is not a viable reviewed
-proof baseline.
+2024 and was closed only by stale automation, without a linked correction. As observed at
+2026-07-16T07:21:55Z, official master `5839ba352471b2a7b45e7ba401619a6896f10f8b` and latest release
+b10038 at `a320cbfcb7056b7b81fb854d97fe01d0ea77c4b5` had byte-identical relevant source and retained
+all 58 casts: three `ggml_vec_dot_t`, 28 `ggml_from_float_t`, and 27 `ggml_to_float_t`. A backward
+pin before their introduction would discard roughly 9,195 commits and change thousands of files,
+so it is not a viable reviewed proof baseline.
 
 The approved graph-size patch does not authorize a second, broader trait-dispatch source patch.
 Patching only the first F32 call is not a valid closure because halt-on-first-error may reveal the
@@ -70,15 +79,15 @@ The code is using a pointer as a byte-count accumulator. The resulting pointer i
 but nonzero pointer arithmetic is defined only within an actual object or one past it. A null
 pointer does not designate such an object, so Clang UBSan's `pointer-overflow` report is applicable.
 
-The same implementation remains at live upstream HEAD
+The same implementation remained at the then-live upstream HEAD
 `f955e394bf94e01e5e36186d13c985727e5ef5b5`, verified directly from the official repository on
-2026-07-15. The two commits after the prior audit concern DeepSeek V4 graph splitting and f16
-`out_prod` support; neither changes `ggml/src/ggml.c`. At current HEAD, `ggml_graph_nbytes` still
-initializes `void * p = 0`, and
-`incr_ptr_aligned` still evaluates `(char *) ptr + size`. There is therefore no upstream correction
-at HEAD to review or adopt. Searches of the official pull-request index for the helper, function,
-UBSan diagnostic, and null-offset failure found no correction candidate. That absence is not
-evidence that the operation is defined.
+2026-07-15. The two commits after the prior audit concerned DeepSeek V4 graph splitting and f16
+`out_prod` support; neither changed `ggml/src/ggml.c`. At that HEAD, `ggml_graph_nbytes` still
+initialized `void * p = 0`, and
+`incr_ptr_aligned` still evaluated `(char *) ptr + size`. There was therefore no upstream correction
+at that historical HEAD to review or adopt. Searches of the official pull-request index for the
+helper, function, UBSan diagnostic, and null-offset failure found no correction candidate. That
+absence is not evidence that the operation is defined.
 
 ## Reproduction identity
 
@@ -120,6 +129,9 @@ above.
 - The ordinary Linux all-feature locked suite passed all 30 behavioral and build-contract tests.
 - The same complete ordinary suite passed with the container disconnected from every Docker
   network and Cargo forced offline.
+- The current candidate suite passes 36 tests: 18 library tests, one native-build contract test,
+  seven proof-checkpoint tests, and ten subprocess protocol tests. These current counts do not
+  replace the historical stock-review counts above.
 - The three-stock plus three-instrumented repeatability checkpoint measured a maximum resident set
   size of 39,016 KiB on Linux. This is 14.9 percent of the 262,144 KiB review ceiling and 7.4
   percent of the 512 MiB hard-limit profile.
@@ -128,12 +140,20 @@ above.
 - On macOS arm64, all current root, isolated Candle, and isolated llama.cpp formatting, strict
   clippy, locked test, warnings-denied documentation, and dependency-policy gates pass. Both llama
   execution modes also pass the complete release suite.
-- The prepared GitHub Actions workflow adds ordinary Linux, ASan, unsuppressed UBSan, RSS,
-  disconnected-network, nested dependency, and macOS/Windows debug plus release gates. It passes
-  `actionlint` 1.7.12 with ShellCheck integration. At the time of this stock-source review, a private
-  `origin` existed but the branch had not been pushed, so remote CI evidence predated the llama.cpp
-  spike. The later candidate run `29416386832` stopped at source-identity preflight and did not add
-  behavioral or sanitizer evidence for this historical stock finding.
+- The workflow covers ordinary Linux, ASan, unsuppressed UBSan, RSS, disconnected-network, nested
+  dependency, and macOS/Windows debug plus release gates and passes `actionlint` 1.7.12 with
+  ShellCheck integration. Remote runs failed closed in sequence on source identity (`29416386832`),
+  Windows path length plus the UBSan trait call (`29419188905`), Windows archive suffix
+  (`29421734857`), `cl.exe` warnings under `/WX` (`29423845985`), disabled clang-cl bridge exceptions
+  (`29425075874`), and missing Advapi32 linkage after audited `/EHs` compilation (`29475731573`). Run
+  `29477859607` then completed with seven green jobs and only the known UBSan job red. Windows job
+  `87554683301` used clang-cl 20.1.8 for `x86_64-pc-windows-msvc`, passed the exact `.lib` archive and
+  Advapi32 boundary checks, linked with no unresolved or other `LNK` diagnostics, and passed all 36
+  tests in both debug and release.
+- Windows proof uses clang-cl with the MSVC ABI rather than the `cl.exe` frontend. Hosted-runner tool
+  versions may drift, but exact compiler identity is recorded. Dispatch identity schema v2 records
+  direct build-script link requests in `explicit_system_link_libraries`; it is not a complete
+  transitive imported-DLL audit.
 - A disposable A10 proof commit was recursively cloned into a second fresh directory. Its parent
   and submodule worktrees were clean, source verification and all three formatting gates passed,
   the workflow passed `actionlint`, and the complete root and llama debug suites passed. Both
@@ -185,9 +205,8 @@ The architect initially approved option 1 on 2026-07-15. At that checkpoint, the
 paused at `A3-LLAMA-10` under these constraints:
 
 - Keep llama.cpp `b9986` stock and the source identity unchanged.
-- Keep UBSan halt-on-first-error and unsuppressed. If this branch is pushed, the prepared UBSan CI
-  job is expected to remain red at the recorded upstream operation until a corrected pin is
-  reviewed.
+- Keep UBSan halt-on-first-error and unsuppressed. The pushed UBSan CI job remains red at the
+  recorded upstream operation until a corrected pin is reviewed.
 - Do not carry a local patch, relabel patched code as stock, or repin merely to obtain a green gate.
 - Do not weaken numerical or scientific semantics, tolerance policy, capability claims, or any
   observation and comparison boundary.

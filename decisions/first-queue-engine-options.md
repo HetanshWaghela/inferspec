@@ -3,6 +3,7 @@
 - **Status:** Candle is validated; the separately identified llama.cpp candidate is `PAUSE` at the
   remote unsuppressed-UBSan checkpoint
 - **Research snapshot:** 2026-07-13
+- **Evidence refresh:** 2026-07-16
 - **Decision owner:** InferSpec architect
 - **Governing plan:** `inferspec_final_flexible_plan.md`, first queue review after F-10
 - **Normative profile:** immutable `spec/VERSION` v0 and `decisions/v0-mathematical-profile.md`
@@ -414,16 +415,29 @@ llama.cpp then supplies the more independent execution path and richer dispatch 
 - The llama.cpp correction is an InferSpec-maintained source delta until an equivalent reviewed
   upstream commit is available. Its exact patch and effective-source digests are part of dispatch
   identity and must change if the correction changes.
-- Local macOS arm64 and isolated Linux aarch64 runs are positive evidence. Initial remote run
-  `29416386832` failed closed in source-identity preflight. Run `29419188905` passed the corrected
-  identity on every host, dependency policy, root and Candle gates, the ordinary Linux llama.cpp
-  closure, Linux ASan, and macOS debug and release execution. Windows exposed excessive disposable
-  worktree nesting; short deterministic system-temporary staging is implemented and awaits rerun.
-- Official Rust does not support UBSan instrumentation. Remote native C/C++ UBSan remained
-  unsuppressed and exposed an incompatible upstream trait-function indirect call. Upstream issue
-  `ggml-org/llama.cpp#6202` covers the wider cast family and has no reviewed correction or viable
-  forward pin. The separate ASan job passed across rebuilt Rust standard library, Rust code, and
-  native closure. This boundary must not be overstated.
+- Local macOS arm64 and isolated Linux aarch64 runs are positive evidence. Remote portability then
+  proceeded through a fail-closed sequence: `29416386832` rejected clone-dependent identity;
+  `29419188905` exposed Windows path length and the Linux UBSan trait call; `29421734857` exposed
+  GNU-style archive selection on Windows; `29423845985` exposed upstream warnings under `cl.exe`
+  `/WX`; `29425075874` exposed disabled bridge exceptions under clang-cl; and `29475731573` exposed
+  the missing Advapi32 import after audited `/EHs` compilation. Run `29477859607` at
+  `2a57aed1770938eeab7c17ff678c5e511bcd903b` completed with seven green jobs and only UBSan red.
+  Windows job `87554683301` used clang-cl 20.1.8 for `x86_64-pc-windows-msvc`, passed the exact `.lib`
+  archive and Advapi32 boundary checks, had no unresolved or other `LNK` diagnostics, and passed all
+  36 tests in debug and release.
+- Official Rust does not support UBSan instrumentation. Remote native C/C++ UBSan remains
+  unsuppressed and reports exactly one known runtime error at `ggml-cpu.c:1243:21` through
+  `ggml_vec_dot_f32`, with no new sanitizer class. Upstream issue `ggml-org/llama.cpp#6202` has no
+  linked correction. As observed at 2026-07-16T07:21:55Z, official master
+  `5839ba352471b2a7b45e7ba401619a6896f10f8b` and latest release b10038 at
+  `a320cbfcb7056b7b81fb854d97fe01d0ea77c4b5` had byte-identical relevant source and retained all 58
+  casts: three `ggml_vec_dot_t`, 28 `ggml_from_float_t`, and 27 `ggml_to_float_t`. The separate ASan
+  job passed across the rebuilt Rust standard library, Rust code, and native closure. This boundary
+  must not be overstated.
+- Windows proof uses clang-cl with the MSVC ABI rather than the `cl.exe` frontend. Hosted-runner tool
+  versions may drift, but exact compiler identity is recorded. Dispatch identity schema v2 records
+  direct build-script system-link requests in `explicit_system_link_libraries`; it is not a complete
+  transitive imported-DLL audit.
 - Numerical comparison policy remains intentionally unavailable. No green engine result authorizes
   a tolerance, near-tie policy, cross-engine accusation, or change to profile v0.
 
@@ -483,7 +497,7 @@ promotion decision described above.
 
 - **Decision:** `PAUSE` at the remote `A3-LLAMA-10` sanitizer checkpoint
 - **Completed evidence:** Candle proof spike; llama.cpp local macOS arm64 and isolated Linux
-  aarch64 checkpoint; remote ordinary Linux, ASan, and macOS execution
+  aarch64 checkpoint; remote ordinary Linux, ASan, macOS, and Windows debug and release execution
 - **Stock result:** unmodified b9986 still executes nonzero pointer arithmetic from a null pointer in
   `ggml_graph_nbytes` and remains a historical `PAUSE`
 - **Candidate result:** policy `b9986+inferspec.ggml-graph-size-defined-arithmetic.v1` replaces only
@@ -494,24 +508,36 @@ promotion decision described above.
   `f0e2091159b5d633d0ff7996cca929630bdd2572ed68126c879c43e32d813f8d`
 - **Scientific checkpoint:** 74 real-layout cases pass across alignment, bitset-word, hash-prime,
   and default-graph-size boundaries; graph signatures are unchanged; three fresh processes per mode
-  are bitwise repeatable; uninstrumented and instrumented final logits are bitwise identical
+  are bitwise repeatable; uninstrumented and instrumented final logits are bitwise identical; the
+  complete adapter suite passes 36 tests: 18 library, one native-build contract, seven proof
+  checkpoint, and ten subprocess protocol tests
+- **Dispatch identity:** schema v2 records the deterministic, newline-terminated
+  `explicit_system_link_libraries` manifest. Windows records the direct `advapi32` request; the field
+  is not a complete transitive imported-DLL audit
+- **Windows portability:** run `29477859607`, job `87554683301`, used clang-cl 20.1.8 for
+  `x86_64-pc-windows-msvc`; exact `.lib` archives, Advapi32 linkage, and all 36 debug and release
+  tests passed without unresolved or other `LNK` diagnostics
 - **Sanitizers:** full Rust plus native ASan passes with leak detection; unsuppressed
-  halt-on-first-error Linux x86_64 UBSan exposes an incompatible `ggml_vec_dot_t` indirect call in
-  upstream `ggml-cpu.c:1243`
+  halt-on-first-error Linux x86_64 UBSan reports exactly one known runtime error at
+  `ggml-cpu.c:1243:21` through `ggml_vec_dot_f32`, with no new sanitizer class
 - **Containment:** the disconnected Cargo-offline Linux suite passes; peak RSS is 39,528 KiB, 15.1
   percent of the 256 MiB review ceiling and 7.5 percent of the 512 MiB hard profile
-- **Upstream check:** official repository HEAD
-  `f955e394bf94e01e5e36186d13c985727e5ef5b5` retains the same operation as of 2026-07-15; the two
-  intervening commits are unrelated and no matching correction pull request was found
-- **Remaining evidence:** a reviewed upstream trait-function correction or viable reviewed pin,
-  complete identity and scientific revalidation, and a green Windows rerun of the short source
-  staging policy
+- **Upstream check:** as observed at 2026-07-16T07:21:55Z, official master
+  `5839ba352471b2a7b45e7ba401619a6896f10f8b` and latest release b10038 at
+  `a320cbfcb7056b7b81fb854d97fe01d0ea77c4b5` have byte-identical relevant source and retain all 58
+  explicit trait casts: three vector-dot, 28 from-float, and 27 to-float; issue `#6202` has no linked
+  correction
+- **Remaining evidence:** a reviewed upstream trait-function correction or viable reviewed pin and
+  complete identity and scientific revalidation against it
+- **Portability residuals:** Windows proves clang-cl with the MSVC ABI rather than the `cl.exe`
+  frontend; hosted tool versions may drift but are recorded; explicit system-link identity is not a
+  full transitive imported-DLL audit
 - **Rejected:** suppressing the check, patching while retaining stock identity, or repinning only to
   make the gate green
 - **Not activated:** numerical cross-engine comparison, engine integration, later Gate A expansion,
   campaigns, or Phases B-E
 - **Owner:** InferSpec architect
-- **Date:** 2026-07-15
+- **Date:** 2026-07-16
 
 The stock reproduction and tradeoffs are recorded in
 [`llama-cpp-b9986-ubsan-review.md`](llama-cpp-b9986-ubsan-review.md). The exact candidate semantics,
