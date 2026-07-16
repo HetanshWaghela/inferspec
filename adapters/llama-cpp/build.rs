@@ -122,10 +122,9 @@ const X86_DEFINITIONS: &[(&str, &str)] = &[
 ];
 
 fn main() {
-    emit_rerun_policy();
-    reject_ambient_overrides();
-
     let target = native_target();
+    emit_rerun_policy(&target);
+    reject_ambient_overrides(&target);
 
     let manifest_dir = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest dir"));
     let source = manifest_dir.join("vendor/llama.cpp");
@@ -518,6 +517,7 @@ fn compile_bridge(
         .flag_if_supported("-fno-fast-math")
         .flag_if_supported("-ffp-contract=off")
         .flag_if_supported("/fp:strict");
+    builder.flag(bridge_exception_flag(native_cxx_compiler));
     builder.compiler(native_cxx_compiler.path());
     for (key, value) in native_cxx_compiler.env() {
         builder.env(key, value);
@@ -540,6 +540,7 @@ fn compile_bridge(
         _ => unreachable!("sanitizer mode is validated"),
     }
     let tool = builder.get_compiler();
+    audit_bridge_exception_arguments(&tool);
     assert_eq!(
         comparable_program_path(tool.path()),
         comparable_program_path(native_cxx_compiler.path()),
@@ -678,9 +679,63 @@ fn bridge_flag_manifest(tool: &cc::Tool, manifest: &Path, out: &Path, sanitizer:
         .join("\n");
     let normalized = normalize_path_text(&arguments, manifest, out);
     format!(
-        "sanitizer={sanitizer};c++17;opt-level=2;warnings;extra-warnings;warnings-as-errors;no-fast-math;\
+        "sanitizer={sanitizer};c++17;cxx-exceptions;extern-c-may-throw;opt-level=2;warnings;extra-warnings;warnings-as-errors;no-fast-math;\
          fp-contract-off;hidden-visibility\ncompiler-arguments:\n{normalized}\n"
     )
+}
+
+fn bridge_exception_flag(tool: &cc::Tool) -> &'static str {
+    if tool.is_like_msvc() {
+        "/EHs"
+    } else {
+        "-fexceptions"
+    }
+}
+
+fn audit_bridge_exception_arguments(tool: &cc::Tool) {
+    let arguments = tool
+        .args()
+        .iter()
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    let selected = bridge_exception_flag(tool).to_ascii_lowercase();
+    for argument in &arguments {
+        let argument = argument
+            .trim_matches(|character| matches!(character, '"' | '\''))
+            .to_ascii_lowercase();
+        assert!(
+            !argument.starts_with('@'),
+            "opaque bridge compiler response files are not admitted"
+        );
+        let is_option =
+            argument.starts_with('-') || tool.is_like_msvc() && argument.starts_with('/');
+        assert!(
+            !is_option || !argument.contains("exceptions") || argument == selected,
+            "bridge exception ABI contains conflicting {argument}"
+        );
+    }
+    if tool.is_like_msvc() {
+        assert!(
+            arguments
+                .iter()
+                .any(|argument| argument.eq_ignore_ascii_case("/EHs")),
+            "MSVC-compatible bridge builds require /EHs"
+        );
+        for argument in arguments {
+            let argument = argument.to_ascii_lowercase();
+            for prefix in ["/eh", "-eh", "/gx", "-gx"] {
+                assert!(
+                    !argument.starts_with(prefix) || argument == "/ehs",
+                    "bridge exception mode contains conflicting {argument}"
+                );
+            }
+        }
+    } else {
+        assert!(
+            arguments.iter().any(|argument| argument == "-fexceptions"),
+            "non-MSVC bridge builds require -fexceptions"
+        );
+    }
 }
 
 fn bridge_archive_path(out: &Path, target: &str) -> PathBuf {
@@ -698,7 +753,7 @@ fn bridge_archive_path(out: &Path, target: &str) -> PathBuf {
     matches.into_iter().next().expect("one bridge archive")
 }
 
-fn emit_rerun_policy() {
+fn emit_rerun_policy(target: &str) {
     println!("cargo:rerun-if-changed=vendor/llama.cpp");
     println!("cargo:rerun-if-changed={SOURCE_PATCH}");
     println!("cargo:rerun-if-changed=native");
@@ -723,7 +778,6 @@ fn emit_rerun_policy() {
         "CPLUS_INCLUDE_PATH",
         "C_INCLUDE_PATH",
         "CXX",
-        "CXXFLAGS",
         "CL",
         "DYLD_INSERT_LIBRARIES",
         "INCLUDE",
@@ -738,6 +792,9 @@ fn emit_rerun_policy() {
         "SDKROOT",
         "_CL_",
     ] {
+        println!("cargo:rerun-if-env-changed={variable}");
+    }
+    for variable in target_flag_environment_variables(target) {
         println!("cargo:rerun-if-env-changed={variable}");
     }
 }
@@ -755,7 +812,7 @@ fn sanitizer_mode() -> &'static str {
     }
 }
 
-fn reject_ambient_overrides() {
+fn reject_ambient_overrides(target: &str) {
     for variable in [
         "CMAKE_C_COMPILER_LAUNCHER",
         "CMAKE_CXX_COMPILER_LAUNCHER",
@@ -772,7 +829,6 @@ fn reject_ambient_overrides() {
         "C_INCLUDE_PATH",
         "CFLAGS",
         "CL",
-        "CXXFLAGS",
         "DYLD_INSERT_LIBRARIES",
         "LD_PRELOAD",
         "LDFLAGS",
@@ -785,6 +841,27 @@ fn reject_ambient_overrides() {
             "ambient {variable} is not admitted by the proof build"
         );
     }
+    for variable in target_flag_environment_variables(target) {
+        let is_absent = env::var_os(&variable).is_none_or(|value| value.is_empty());
+        assert!(
+            is_absent,
+            "ambient {variable} is not admitted by the proof build"
+        );
+    }
+}
+
+fn target_flag_environment_variables(target: &str) -> Vec<String> {
+    let normalized_target = target.replace(['-', '.'], "_");
+    let mut variables = vec![
+        format!("CXXFLAGS_{target}"),
+        format!("CXXFLAGS_{normalized_target}"),
+        "HOST_CXXFLAGS".to_owned(),
+        "TARGET_CXXFLAGS".to_owned(),
+        "CXXFLAGS".to_owned(),
+    ];
+    variables.sort();
+    variables.dedup();
+    variables
 }
 
 fn verify_source(source: &Path) {

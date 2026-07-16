@@ -139,6 +139,26 @@ fn cmake_and_bridge_use_one_target_compatible_native_toolchain() {
 }
 
 #[test]
+fn msvc_compatible_bridge_compilers_enable_the_exception_boundary() {
+    let build = include_str!("../build.rs");
+    for required in [
+        "fn bridge_exception_flag",
+        "\"/EHs\"",
+        "\"-fexceptions\"",
+        "fn audit_bridge_exception_arguments",
+        "target_flag_environment_variables",
+        "opaque bridge compiler response files are not admitted",
+        "for prefix in [\"/eh\", \"-eh\", \"/gx\", \"-gx\"]",
+        "cxx-exceptions;extern-c-may-throw",
+    ] {
+        assert!(
+            build.contains(required),
+            "MSVC-compatible bridge exception policy is missing {required}"
+        );
+    }
+}
+
+#[test]
 fn windows_ci_selects_the_reviewed_msvc_compatible_clang_toolchain() {
     let workflow = include_str!("../../../.github/workflows/ci.yml");
     for required in [

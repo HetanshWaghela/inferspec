@@ -47,6 +47,7 @@ fn pinned_native_build_is_exact_portable_and_static() {
     assert!(!evidence.bridge_compiler_manifest().is_empty());
     for required in [
         "c++17",
+        "cxx-exceptions;extern-c-may-throw",
         "opt-level=2",
         "warnings",
         "extra-warnings",
@@ -57,6 +58,7 @@ fn pinned_native_build_is_exact_portable_and_static() {
     ] {
         assert!(evidence.bridge_flags().contains(required), "{required}");
     }
+    assert_bridge_exception_contract(evidence);
     for digest in [
         evidence.source_manifest_sha256(),
         evidence.source_patch_sha256(),
@@ -85,6 +87,59 @@ fn pinned_native_build_is_exact_portable_and_static() {
     }
 
     assert_candidate_protocol_identity();
+}
+
+fn assert_bridge_exception_contract(evidence: NativeBuildEvidence) {
+    let arguments = evidence
+        .bridge_flags()
+        .split_once("compiler-arguments:\n")
+        .expect("bridge flag evidence separates semantic and argument records")
+        .1
+        .lines()
+        .collect::<Vec<_>>();
+    assert!(
+        !arguments
+            .iter()
+            .any(|argument| argument.eq_ignore_ascii_case("-fno-exceptions")),
+        "bridge exceptions must not be disabled"
+    );
+    for argument in &arguments {
+        let argument = argument
+            .trim_matches(|character| matches!(character, '"' | '\''))
+            .to_ascii_lowercase();
+        assert!(
+            !argument.starts_with('@'),
+            "opaque bridge compiler response files are not admitted"
+        );
+        let is_option = argument.starts_with('-')
+            || evidence.target().ends_with("-windows-msvc") && argument.starts_with('/');
+        assert!(
+            !is_option || !argument.contains("exceptions") || argument == "-fexceptions",
+            "bridge exception ABI contains conflicting {argument}"
+        );
+    }
+    if evidence.target().ends_with("-windows-msvc") {
+        assert!(
+            arguments
+                .iter()
+                .any(|argument| argument.eq_ignore_ascii_case("/EHs")),
+            "MSVC-compatible bridge builds require /EHs"
+        );
+        for argument in arguments {
+            let argument = argument.to_ascii_lowercase();
+            for prefix in ["/eh", "-eh", "/gx", "-gx"] {
+                assert!(
+                    !argument.starts_with(prefix) || argument == "/ehs",
+                    "bridge exception mode contains conflicting {argument}"
+                );
+            }
+        }
+    } else {
+        assert!(
+            arguments.contains(&"-fexceptions"),
+            "non-MSVC bridge builds require -fexceptions"
+        );
+    }
 }
 
 fn assert_candidate_source_identity(evidence: NativeBuildEvidence) {
