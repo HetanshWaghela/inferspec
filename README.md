@@ -25,6 +25,11 @@ cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features --locked
 RUSTDOCFLAGS='-D warnings' cargo doc --workspace --all-features --no-deps --locked
 cargo deny --locked check
+python3 -m unittest discover -s research/product-validation/tools -p 'test_dv01_*.py'
+python3 research/product-validation/tools/dv01_validator.py check-templates \
+  research/product-validation/templates
+python3 research/product-validation/tools/dv01_validator.py check-policy \
+  research/product-validation/policy/dv01-v0-draft.json
 ```
 
 Generated fixtures, run artifacts, and engine outputs must not be committed unless they have been

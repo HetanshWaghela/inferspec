@@ -1,0 +1,17 @@
+{
+  "schema": "inferspec.dv01-recruitment-lock",
+  "schema_version": 0,
+  "trial_id": "TRIAL-PSEUDONYM",
+  "protocol_version": "dv01-v0-draft",
+  "trial_lock_sha256": "PENDING",
+  "roster_sha256": "PENDING",
+  "channel_slot_quotas": {},
+  "cluster_normalization_sha256": "PENDING",
+  "created_at_utc": "PENDING",
+  "witness": {
+    "method": "PENDING",
+    "witness_id": "PENDING",
+    "witnessed_at_utc": "PENDING",
+    "attestation_sha256": "PENDING"
+  }
+}

@@ -611,6 +611,12 @@ locking procedure are ratified. It also does not authorize Gate B execution, bro
 external-engine promotion, an upstream issue or pull request, publication, numerical comparison
 policy, or a change to the llama.cpp `PAUSE`.
 
+On 2026-07-18, after receiving the recommendation to run DV-01 before broader validation work, the
+architect responded `works, lets continue with that`. This approves implementation and audit of the
+offline DV-01 policy, lock, record-validation, and deterministic aggregation tooling. It does not
+ratify a real trial, name an encrypted storage system, supply a candidate roster, or authorize
+candidate identification, outreach, recording, private-artifact transfer, or publication.
+
 ## Review record
 
 At the combined scientific and demand review, record:

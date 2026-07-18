@@ -3,6 +3,9 @@
 - **Status:** `PENDING`
 - **Protocol version:** `PENDING`
 - **Protocol commit:** `PENDING`
+- **Trial-lock digest:** `sha256:PENDING`
+- **Recruitment-lock digest:** `sha256:PENDING`
+- **Classification-lock digest:** `sha256:PENDING`
 - **Private export serialization:** RFC 8785 JSON with bytewise path-sorted LF manifest
 - **Private export digest:** `sha256:PENDING`
 - **Privacy review:** `PENDING`
@@ -19,6 +22,20 @@
 
 Known relevant public-issue authors among completed participants: `PENDING`
 
+Privacy-safe channel completion counts: `PENDING`
+
+Maximum completed organization-cluster size: `PENDING`
+
+Maximum completed engine/project-cluster size: `PENDING`
+
+Cluster-cap deviations: `PENDING`
+
+Denominator reliable: `PENDING`
+
+Early-stop reason and numeric trigger: `PENDING | NOT_APPLICABLE`
+
+Outcome counts available: `PENDING` (`false` for an outcome-blind early stop)
+
 ## Frozen threshold evidence
 
 - Qualifying initial-wedge incidents: `PENDING / 15`
@@ -26,6 +43,9 @@ Known relevant public-issue authors among completed participants: `PENDING`
 - Qualifying incidents with authorized concrete historical cases: `PENDING / QUALIFYING`
 - Performance-only incidents, reported separately: `PENDING / 15`
 - Ambiguous classifications excluded from the qualifying numerator: `PENDING`
+
+For an approved early stop, every outcome-derived field above is `UNAVAILABLE`, never observed
+zero. The completed recruitment denominator and operational exclusion counts remain reportable.
 
 ## Decision predicate
 

@@ -1,0 +1,17 @@
+{
+  "schema": "inferspec.dv01-early-stop",
+  "schema_version": 0,
+  "protocol_version": "dv01-v0-draft",
+  "trial_id": "TRIAL-PSEUDONYM",
+  "reason_code": "PENDING",
+  "trigger_metric": "PENDING",
+  "observed_count": 0,
+  "required_count": 0,
+  "candidate_event_root_sha256": "PENDING",
+  "supporting_evidence_sha256": null,
+  "proposed_at_utc": "PENDING",
+  "approved_at_utc": "PENDING",
+  "approver_id": "APPROVER-PSEUDONYM",
+  "outcome_data_not_inspected_attestation": false,
+  "decision": "INSUFFICIENT_EVIDENCE"
+}

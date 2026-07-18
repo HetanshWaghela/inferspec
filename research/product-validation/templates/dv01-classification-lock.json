@@ -1,0 +1,13 @@
+{
+  "schema": "inferspec.dv01-classification-lock",
+  "schema_version": 0,
+  "protocol_version": "dv01-v0-draft",
+  "trial_id": "TRIAL-PSEUDONYM",
+  "packet_manifest_root_sha256": "PENDING",
+  "decision_manifest_root_sha256": "PENDING",
+  "resolution_manifest_root_sha256": "PENDING",
+  "included_interview_ids_sha256": "PENDING",
+  "created_at_utc": "PENDING",
+  "created_by": "RESOLVER-PSEUDONYM",
+  "pilot_data_not_joined_attestation": false
+}

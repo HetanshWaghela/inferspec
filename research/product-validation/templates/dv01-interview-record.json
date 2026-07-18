@@ -1,10 +1,15 @@
 {
+  "schema": "inferspec.dv01-interview-record",
+  "schema_version": 0,
   "protocol_version": "dv01-v0-draft",
+  "trial_id": "TRIAL-PSEUDONYM",
   "interview_id": "INTERVIEW-PSEUDONYM",
   "candidate_id": "CANDIDATE-PSEUDONYM",
   "segment": "PENDING",
+  "role_decision_sha256": "PENDING",
   "administration": {
     "interview_date_band": "PENDING",
+    "completed_at_utc": "PENDING",
     "interviewer_id": "INTERVIEWER-PSEUDONYM",
     "duration_minutes": 0,
     "role_scope_category": "PENDING",
@@ -13,6 +18,7 @@
   "consent": {
     "consent_version": "PENDING",
     "consent_sha256": "PENDING",
+    "collected_at_utc": "PENDING",
     "collected_before_incident_questions": false,
     "notes": false,
     "pseudonymous_private_storage": false,
@@ -58,6 +64,7 @@
   },
   "requested_value_categories": [],
   "pilot": {
+    "case_reference_id": null,
     "historical_case_exists": false,
     "participant_controls_or_can_authorize_case": false,
     "case_can_be_shared_publicly": false,

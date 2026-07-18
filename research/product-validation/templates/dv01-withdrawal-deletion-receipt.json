@@ -1,0 +1,15 @@
+{
+  "schema": "inferspec.dv01-withdrawal-deletion-receipt",
+  "schema_version": 0,
+  "protocol_version": "dv01-v0-draft",
+  "trial_id": "TRIAL-PSEUDONYM",
+  "candidate_id": "CANDIDATE-PSEUDONYM",
+  "interview_id": "INTERVIEW-PSEUDONYM",
+  "withdrawn_at_utc": "PENDING",
+  "deletion_completed_at_utc": "PENDING",
+  "deleted_artifact_classes": [],
+  "verified_by": "VERIFIER-PSEUDONYM",
+  "policy_version": "PENDING",
+  "external_backup_deletion_attested": false,
+  "previous_aggregate_invalidated": false
+}

@@ -1,0 +1,12 @@
+{
+  "schema": "inferspec.dv01-privacy-safety-evidence",
+  "schema_version": 0,
+  "protocol_version": "dv01-v0-draft",
+  "trial_id": "TRIAL-PSEUDONYM",
+  "finding_id": "FINDING-PSEUDONYM",
+  "occurred_at_utc": "PENDING",
+  "verified_at_utc": "PENDING",
+  "verifier_id": "VERIFIER-PSEUDONYM",
+  "evidence_sha256": "PENDING",
+  "verified": false
+}

@@ -1,2 +1,2 @@
-candidate_id,slot_id,segment,sourcing_channel,ordered_rank_within_slot,prelisted_at,role_responsibility_qualified,known_relevant_public_issue_author,organization_cluster_id,engine_project_cluster_id,contact_status,first_contact_at,last_contact_at,contact_attempt_count,outcome_reason_code,replacement_candidate_id,interview_id,completed_at,withdrawn_at
-CANDIDATE-PSEUDONYM,SLOT-ID,PENDING,PENDING,0,PENDING,false,false,ORG-PSEUDONYM,PROJECT-PSEUDONYM,not_contacted,,,0,,,,,
+candidate_id,slot_id,segment,sourcing_channel,ordered_rank_within_slot,prelisted_at,known_relevant_public_issue_author,organization_cluster_id,engine_project_cluster_id,selector_prior_knowledge,selector_prior_knowledge_attested
+CANDIDATE-PSEUDONYM,SLOT-ID,PENDING,PENDING,0,PENDING,false,ORG-PSEUDONYM,PROJECT-PSEUDONYM,PENDING,false

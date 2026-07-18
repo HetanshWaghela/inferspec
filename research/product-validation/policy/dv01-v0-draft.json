@@ -1,0 +1,437 @@
+{
+  "schema": "inferspec.dv01-protocol-profile",
+  "schema_version": 0,
+  "protocol_version": "dv01-v0-draft",
+  "status": "draft",
+  "sample": {
+    "segment_slots": {
+      "conversion_publishing_quantization": 3,
+      "runtime_backend": 5,
+      "self_hosted_platform": 5,
+      "serving_isolation_security": 2
+    },
+    "maximum_engine_project_cluster_completions": 4,
+    "maximum_known_relevant_public_issue_authors": 3,
+    "maximum_organization_cluster_completions": 2
+  },
+  "decision_policy": {
+    "included_denominator": 15,
+    "continue": {
+      "minimum_authorized_cases": 3,
+      "minimum_heavy_qualifying": 5,
+      "minimum_qualifying": 8
+    },
+    "narrow": {
+      "dominance_denominator": 4,
+      "dominance_numerator": 3,
+      "minimum_authorized_cases_in_family": 1,
+      "minimum_family_cases": 3,
+      "minimum_qualifying": 4
+    },
+    "over_four_hours_effort_bands": [
+      "over_16_to_40h",
+      "over_40h",
+      "over_4_to_8h",
+      "over_8_to_16h"
+    ],
+    "precedence": [
+      "INSUFFICIENT_EVIDENCE",
+      "STOP_BROAD_PRODUCT",
+      "CONTINUE",
+      "NARROW",
+      "INSUFFICIENT_EVIDENCE"
+    ],
+    "stop": {
+      "minimum_qualifying_to_avoid_stop": 4,
+      "require_authorized_qualifying_case": true,
+      "stop_when_all_requested_value_is_performance_only": true
+    }
+  },
+  "operational_rules": {
+    "candidate_events": {
+      "nonresponse_cadence": {
+        "minimum_contact_attempts": 2,
+        "minimum_elapsed_days": 7
+      },
+      "event_types": [
+        "cluster_cap_skipped",
+        "completed",
+        "consent_excluded",
+        "contacted",
+        "declined",
+        "nonresponsive",
+        "recording_created",
+        "replacement_activated",
+        "role_excluded",
+        "role_qualified",
+        "scheduled",
+        "withdrawn"
+      ],
+      "reason_codes": {
+        "cluster_cap_skipped": [
+          "frozen_cluster_cap_would_be_exceeded"
+        ],
+        "completed": [
+          "interview_completed"
+        ],
+        "consent_excluded": [
+          "required_consent_not_granted"
+        ],
+        "contacted": [
+          "outreach_sent"
+        ],
+        "declined": [
+          "candidate_declined"
+        ],
+        "nonresponsive": [
+          "frozen_cadence_exhausted"
+        ],
+        "recording_created": [
+          "participant_consented_recording"
+        ],
+        "replacement_activated": [
+          "predecessor_terminal"
+        ],
+        "role_excluded": [
+          "insufficient_role_evidence",
+          "not_current_responsibility",
+          "responsibility_outside_frozen_segment"
+        ],
+        "role_qualified": [
+          "matches_frozen_role_rubric"
+        ],
+        "scheduled": [
+          "interview_scheduled"
+        ],
+        "withdrawn": [
+          "participant_withdrew"
+        ]
+      },
+      "replacement_terminal_events": [
+        "cluster_cap_skipped",
+        "consent_excluded",
+        "declined",
+        "nonresponsive",
+        "role_excluded",
+        "withdrawn"
+      ],
+      "transitions": {
+        "cluster_cap_skipped": [],
+        "completed": [
+          "withdrawn"
+        ],
+        "consent_excluded": [],
+        "contacted": [
+          "contacted",
+          "declined",
+          "nonresponsive",
+          "role_excluded",
+          "role_qualified",
+          "scheduled"
+        ],
+        "declined": [],
+        "nonresponsive": [],
+        "replacement_activated": [
+          "cluster_cap_skipped",
+          "contacted"
+        ],
+        "role_excluded": [],
+        "recording_created": [
+          "completed",
+          "consent_excluded",
+          "withdrawn"
+        ],
+        "role_qualified": [
+          "completed",
+          "consent_excluded",
+          "recording_created"
+        ],
+        "scheduled": [
+          "declined",
+          "nonresponsive",
+          "role_excluded",
+          "role_qualified"
+        ],
+        "withdrawn": []
+      }
+    },
+    "deletion_artifact_classes": [
+      "aggregate_input",
+      "classification_decisions",
+      "classification_packet",
+      "classification_resolution",
+      "interview_record",
+      "notes",
+      "recording",
+      "role_decision"
+    ],
+    "early_stop": {
+      "consent_process_failure": {
+        "minimum_count": 3,
+        "trigger_metric": "consent_exclusion_count"
+      },
+      "privacy_or_safety_stop": {
+        "minimum_count": 1,
+        "trigger_metric": "verified_privacy_or_safety_event_count"
+      },
+      "recruitment_frame_infeasible": {
+        "minimum_count": 1,
+        "trigger_metric": "unfillable_slot_count"
+      }
+    },
+    "witness_methods": [
+      "public_timestamp",
+      "signed_witness"
+    ]
+  },
+  "controlled_values": {
+    "accepted_evidence_categories": [
+      "deterministic_minimal_reproducer",
+      "independent_replay",
+      "maintainer_accepted_trace_or_diff",
+      "none_accepted",
+      "other",
+      "rollback_or_pin_confirmation",
+      "unknown"
+    ],
+    "affected_boundaries": [
+      "conversion_or_representation",
+      "outside_initial_wedge",
+      "runtime_math_or_backend_correctness",
+      "state_or_sequence_isolation",
+      "unknown"
+    ],
+    "artifact_sharing_constraint_categories": [
+      "cannot_leave_organization",
+      "none",
+      "other",
+      "private_redacted_only",
+      "public_artifact_available",
+      "unknown"
+    ],
+    "change_trigger_categories": [
+      "artifact_or_weight_change",
+      "compiler_or_kernel_change",
+      "configuration_change",
+      "conversion_or_quantization_change",
+      "driver_or_os_change",
+      "hardware_change",
+      "multiple_qualifying_changes",
+      "none_reported",
+      "other",
+      "runtime_upgrade",
+      "unknown"
+    ],
+    "classification_reason_codes": {
+      "ambiguous": [
+        "insufficient_incident_evidence",
+        "reviewer_disagreement_unresolved"
+      ],
+      "nonqualifying": [
+        "expected_variation",
+        "no_qualifying_change_trigger",
+        "outcome_outside_initial_wedge",
+        "outside_12_month_window",
+        "performance_only"
+      ],
+      "qualifying": [
+        "meets_all_qualification_criteria"
+      ]
+    },
+    "classifications": [
+      "ambiguous",
+      "nonqualifying",
+      "qualifying"
+    ],
+    "confidentiality_levels": [
+      "confidential_anonymized",
+      "nonconfidential"
+    ],
+    "date_bands": [
+      "none_reported",
+      "older_than_12_months",
+      "unknown",
+      "within_0_to_3_months",
+      "within_3_to_6_months",
+      "within_6_to_12_months"
+    ],
+    "discovery_channels": [
+      "customer_or_operator_report",
+      "engine_native_test",
+      "manual_investigation",
+      "monitoring_or_alert",
+      "other",
+      "release_qualification_check",
+      "unknown",
+      "user_visible_failure"
+    ],
+    "early_stop_reason_codes": [
+      "consent_process_failure",
+      "privacy_or_safety_stop",
+      "recruitment_frame_infeasible"
+    ],
+    "effort_bands": [
+      "0_to_1h",
+      "over_16_to_40h",
+      "over_1_to_4h",
+      "over_40h",
+      "over_4_to_8h",
+      "over_8_to_16h",
+      "unknown"
+    ],
+    "false_leads_count_bands": [
+      "five_or_more",
+      "none",
+      "one_to_two",
+      "three_to_four",
+      "unknown"
+    ],
+    "missing_prevention_check_categories": [
+      "artifact_conversion_validation",
+      "cross_backend_correctness_check",
+      "cross_version_correctness_check",
+      "none_identified",
+      "other",
+      "state_isolation_check",
+      "unknown"
+    ],
+    "observed_outcome_categories": [
+      "conversion_mismatch",
+      "cost_or_hosted_api_dissatisfaction",
+      "cross_request_contamination",
+      "expected_numerical_variation",
+      "general_model_quality_dissatisfaction",
+      "incorrect_output",
+      "none_reported",
+      "nonfinite_or_numeric_corruption",
+      "other",
+      "performance_only",
+      "sequence_or_cache_corruption",
+      "state_leakage",
+      "unknown"
+    ],
+    "people_involved_bands": [
+      "five_or_more",
+      "one",
+      "three_to_four",
+      "two",
+      "unknown"
+    ],
+    "pilot_evidence_levels": [
+      "concrete_case_authorized",
+      "concrete_case_no_authority",
+      "interest_only",
+      "none"
+    ],
+    "qualifying_families": [
+      "conversion_or_representation",
+      "runtime_math_or_backend_correctness",
+      "state_or_sequence_isolation"
+    ],
+    "remediation_categories": [
+      "disabled_feature",
+      "other",
+      "pinned_version",
+      "rebuilt_artifact",
+      "rolled_back_change",
+      "unknown"
+    ],
+    "requested_value_categories": [
+      "correctness_qualification",
+      "earliest_divergence_localization",
+      "other",
+      "performance_measurement",
+      "replayable_reproducer"
+    ],
+    "role_decisions": [
+      "excluded",
+      "qualified"
+    ],
+    "role_reason_codes": {
+      "excluded": [
+        "insufficient_role_evidence",
+        "not_current_responsibility",
+        "responsibility_outside_frozen_segment"
+      ],
+      "qualified": [
+        "matches_frozen_role_rubric"
+      ]
+    },
+    "role_scope_categories": {
+      "conversion_publishing_quantization": [
+        "conversion_publishing_or_quantization_release"
+      ],
+      "runtime_backend": [
+        "runtime_backend_implementation_or_release"
+      ],
+      "self_hosted_platform": [
+        "self_hosted_inference_platform_operation_or_release"
+      ],
+      "serving_isolation_security": [
+        "serving_isolation_or_security_qualification"
+      ]
+    },
+    "selector_prior_knowledge_categories": [
+      "known_private_incident",
+      "known_public_incident",
+      "none",
+      "role_only",
+      "unknown"
+    ],
+    "sharing_conditions_categories": [
+      "approved_private_transfer_required",
+      "none",
+      "permission_not_obtained",
+      "public_case_reference_only",
+      "unknown"
+    ],
+    "tools_used_categories": [
+      "engine_native_tests",
+      "generic_debugger_or_profiler",
+      "local_scripts",
+      "model_or_artifact_inspector",
+      "none",
+      "other",
+      "production_observability",
+      "unknown"
+    ],
+    "workflow_categories": [
+      "automated_release_qualification",
+      "manual_reproduction_and_localization",
+      "other",
+      "production_triage",
+      "rollback_or_pin_first",
+      "unknown"
+    ]
+  },
+  "ratification": {
+    "approved_at_utc": null,
+    "approved_by": null,
+    "consent_version": null,
+    "consent_sha256": null,
+    "encrypted_storage_system_id": null,
+    "identity_accessors": [],
+    "recruiters": [],
+    "interviewers": [],
+    "role_assessors": [],
+    "early_stop_approver": null,
+    "deletion_verifiers": [],
+    "privacy_safety_verifiers": [],
+    "recording_permitted": null,
+    "recording_accessors": [],
+    "retention_deadline": null,
+    "retention_policy_id": null,
+    "withdrawal_deadline": null,
+    "withdrawal_policy_id": null,
+    "classifiers": [],
+    "resolver": null,
+    "sourcing_channels": [],
+    "nonresponse_cadence_id": null,
+    "recruitment_message_sha256": null,
+    "role_rubric_sha256": null,
+    "legal_privacy_review_id": null,
+    "private_artifact_transfer_id": null,
+    "pilot_evidence_interpretation_approved": false,
+    "controlled_vocabulary_approved": false
+  }
+}

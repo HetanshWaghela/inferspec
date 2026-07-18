@@ -16,9 +16,10 @@ The architect must ratify all of the following in one frozen amendment:
 
 1. the four-segment recruitment slots, sourcing channels, ordered candidates, alternates, and
    nonresponse cadence;
-2. consent language, recording default, withdrawal deadline, retention periods, deletion policy,
-   anonymization, and encrypted storage location;
-3. the people allowed to access identities or recordings;
+2. consent language, recording default, exact withdrawal and retention deadline dates, deletion
+   policy, anonymization, and encrypted storage location;
+3. the named recruiters, interviewers, role assessors, early-stop approver, privacy or safety
+   verifiers, deletion verifiers, and people allowed to access identities or recordings;
 4. the two incident classifiers and the blind disagreement resolver;
 5. recruitment messages and every external contact channel;
 6. any organizational privacy or legal review required by participant jurisdiction, recording,
@@ -29,7 +30,12 @@ The architect must ratify all of the following in one frozen amendment:
 9. the provisional organization and project clustering limits below;
 10. controlled category and reason-code vocabularies plus a schema validator for every structured
     private record;
-11. any public incident linkage, later direct quotation, or external publication.
+11. any public incident linkage, later direct quotation, or external publication;
+12. the incident-blind role-qualification rubric and assessor identity;
+13. the append-only candidate event policy, exact early-stop numeric triggers, and deletion-receipt
+    policy;
+14. an independently held signed witness or separately authorized public timestamp for the frozen
+    recruitment lock.
 
 No agent may infer these approvals from this draft or contact a candidate.
 
@@ -49,6 +55,19 @@ bug. No more than three completed participants may be known authors of a relevan
 Freeze the sourcing-channel allocation and the ordered primary plus alternate candidates before
 learning their incident history.
 
+A threshold primary may use selector knowledge `none` or `role_only`. A known public-issue author
+may be included only through the separately capped `known_public_incident` category, with the
+author flag and knowledge declaration agreeing. `known_private_incident` and `unknown` are not
+eligible for a threshold primary. This prevents undisclosed incident-first recruitment while
+preserving the plan's explicit three-person public-author cap.
+
+Before question 2, classify role eligibility and segment assignment using question 1 alone and the
+frozen segment-specific rubric. Record the result in
+`research/product-validation/templates/dv01-role-decision.json`. Its decision timestamp must
+precede the start of incident questions. The assessor cannot move a participant between segments or
+exclude a completed interview after seeing incident or pilot evidence. A role-excluded participant
+must not be asked the incident questions.
+
 The provisional clustering limits are no more than two completed participants from one
 organization and no more than four whose responsibilities center on one engine or project. These
 limits require human ratification before recruitment. Report organization and project clustering
@@ -56,20 +75,52 @@ only as privacy-safe counts. If a limit makes recruitment infeasible, record a d
 for review rather than silently changing the sample.
 
 Each intended completion has a stable slot. Replace a decline, exclusion, or nonresponse only with
-the next frozen alternate for the same segment and sourcing channel. Freeze the contact cadence
-that defines `nonresponsive`. Report every contacted, declined, nonresponsive, excluded, withdrawn,
-and completed count by segment. A completed interview later found not role-qualified is classified
-`excluded_role`, does not enter the 15-person denominator, and is replaced under the frozen slot.
+the next frozen alternate for the same segment and sourcing channel. For this draft,
+`nonresponsive` requires at least two recorded contact attempts and at least seven elapsed days
+from the first attempt. Ratify that cadence before outreach. Report every contacted, declined,
+nonresponsive, excluded, withdrawn, and completed count by segment. Role qualification is final
+before incident questions. It cannot be revisited after observing the interview outcome.
 
-## Candidate ledger
+## Recruitment and event locks
 
-The pseudonymous ledger uses
-`research/product-validation/templates/dv01-candidate-ledger.csv` with these controlled values:
+The static pseudonymous roster uses
+`research/product-validation/templates/dv01-candidate-ledger.csv`. Despite the retained filename,
+it is an immutable pre-outreach roster, not a mutable status table. It contains candidate order,
+slot, segment, pseudonymous sourcing channel, clustering, issue-author status, and a selector
+prior-knowledge declaration. The candidate lifecycle is recorded separately as a globally ordered,
+SHA-256-linked append-only event stream using
+`research/product-validation/templates/dv01-candidate-events.jsonl`.
 
-- segment: `runtime_backend`, `self_hosted_platform`,
-  `conversion_publishing_quantization`, or `serving_isolation_security`;
-- contact status: `not_contacted`, `contacted`, `scheduled`, `completed`, `declined`,
-  `nonresponsive`, `excluded_role`, `excluded_consent`, or `withdrawn`.
+Before first contact:
+
+1. freeze the ratified policy, consent identity, script, role rubric, validator, schema bundle,
+   aggregation implementation, recruitment message, cluster-normalization rules, and cadence in
+   `dv01-trial-lock.json`;
+2. freeze the complete static roster and channel-slot quotas in `dv01-recruitment-lock.json`;
+3. bind the recruitment lock to the trial-lock and roster digests;
+4. obtain an independently held signed witness, or separately authorize and obtain a public
+   timestamp, after the recruitment lock exists and before any contact event.
+
+The witness attestation digest is SHA-256 over the canonical witness payload containing the trial,
+trial-lock digest, roster digest, channel quotas, cluster-normalization digest, lock time, witness
+identity, method, and witness time. This binds the statement but does not prove an external
+signature or timestamp receipt. The human reviewer must verify that receipt before outreach.
+
+The event validator rejects contact before the witness time, rank gaps, changed slot channels,
+replacement before a predecessor reaches a frozen terminal state, invalid lifecycle transitions,
+and a completion without a prior role decision. Every retained `role_qualified` or `role_excluded`
+event is joined to exactly one frozen role-decision artifact, including its candidate, interview,
+slot, segment, assessor, reason, decision, digest, and timestamp. A withdrawn participant's role
+artifact must instead be covered by the withdrawal deletion receipt. Cluster-cap skips occur before
+contact and never after incident evidence is learned.
+
+Each `consent_excluded` event uses a deterministic privacy-minimal digest bound to the trial,
+candidate, interview, protocol, and frozen consent identity. The same digest cannot be reused for
+another candidate. A role-qualified participant excluded for missing required consent has no
+incident-question start timestamp and contributes no incident evidence.
+
+The controlled segment values are `runtime_backend`, `self_hosted_platform`,
+`conversion_publishing_quantization`, and `serving_isolation_security`.
 
 Names, contact details, source URLs, recordings, and the ID-to-person map stay outside Git in the
 approved encrypted system. Do not use a raw or hashed email address as the pseudonymous ID because
@@ -99,6 +150,22 @@ anonymized aggregation, and acknowledgment of the withdrawal right. Recording, q
 follow-up, and pilot discussion remain optional. If any required consent is absent or withdrawn,
 classify the interview `excluded_consent`, delete its research evidence under the approved policy,
 and replace the participant under the frozen slot.
+
+Record the consent-collection and interview-completion UTC timestamps. The complete-trial validator
+requires consent collection before the frozen incident-question start and requires the completion
+event to follow the recorded interview completion. The same chronology is required for any
+completed record retained in an early-stop trial. Every included interview's withdrawal and
+retention deadline must exactly match the dates frozen in the ratified profile. The consent Boolean
+is not accepted as the only timing evidence.
+
+A recording requires a `dv01-recording-deletion-receipt.json` that proves deletion no later than
+the approved due time and no later than seven days after transcript verification. The receipt is
+joined to exactly one recording-created event, transcript verification cannot precede creation,
+and deletion cannot precede transcript verification. Withdrawal requires
+`dv01-withdrawal-deletion-receipt.json`, removal of every internal aggregate input, and regeneration
+of any prior aggregate. The validator can verify receipt consistency and internal file absence. It
+cannot prove deletion from external backups, so the approved storage owner must attest that
+separately.
 
 ## Frozen interview script
 
@@ -190,9 +257,21 @@ and remains blind to pilot interest.
 Classification is exactly `qualifying`, `nonqualifying`, or `ambiguous`. A qualifying decision must
 select exactly one of the three frozen families. A nonqualifying or ambiguous decision must use no
 family. Controlled reason codes and the category vocabularies in the structured record must be
-frozen with the consent version before outreach. The checked-in JSON files are draft shapes, not
-schemas. Outreach remains blocked until a validator rejects unknown fields, unknown controlled
-values, missing consent identity, and inconsistent qualification or pilot states.
+frozen with the consent version before outreach. The checked-in JSON files are draft shapes backed
+by strict machine validation, not independently published JSON Schema documents. Outreach remains
+blocked until the live profile is ratified.
+
+Every nonqualifying reason must match a failed packet predicate. A packet satisfying the complete
+mechanical qualification predicate cannot be unanimously marked nonqualifying or ambiguous.
+Reviewer judgment is limited to the frozen indeterminate cases, and disagreement resolution cannot
+override the mechanical qualification boundary.
+
+Exactly two distinct reviewers decide each packet. Exact agreement on both classification and
+family becomes final automatically and cannot be overridden. Any classification disagreement,
+same-classification family disagreement, or `ambiguous` versus non-ambiguous disagreement requires
+one resolution by the frozen independent resolver. A qualifying resolution must still satisfy the
+packet predicates. Missing, malformed, or unresolved disagreement fails validation and produces no
+product decision. It is never silently dropped or manually recoded.
 
 ## Aggregation and decision rules
 
@@ -200,9 +279,18 @@ values, missing consent identity, and inconsistent qualification or pilot states
   before outreach.
 - Do not impute missing answers.
 - Aggregate once after 15 role-qualified completions or a documented human-approved early stop.
-- Early stopping is allowed only for a predeclared operational cause such as recruitment
-  infeasibility, consent failure, or a safety or privacy concern. It may not depend on observed
-  threshold direction, and the reviewer approving it may not inspect aggregate outcomes.
+- Early stopping is allowed only when one frozen numeric trigger is met: at least one unfillable
+  slot under the exhausted frozen roster, at least three required-consent exclusions indicating a
+  consent-process failure, or at least one verified privacy or safety event. The structured
+  `dv01-early-stop.json` record must bind the recruitment-event root, contain an outcome-blind
+  approver attestation, follow all trigger events and any separately verified privacy or safety
+  evidence in time, and yield only `INSUFFICIENT_EVIDENCE`. A partial sample never yields
+  `CONTINUE`, `NARROW`, or `STOP_BROAD_PRODUCT`.
+- An outcome-blind early stop reports the observed completed denominator, but all outcome-derived
+  counts and family distributions are explicitly unavailable. They are never serialized as
+  observed zero and are not classified after the stop.
+- A recording-created lifecycle event remains after withdrawal so deletion requirements are
+  derived from frozen operational history, never from the deletion receipt's own artifact list.
 - Do not repeatedly inspect thresholds and alter recruitment.
 - Report exact counts and denominators, not population estimates.
 - Report performance-only incidents separately.
@@ -236,5 +324,23 @@ Use `research/product-validation/templates/dv01-evidence-report.md`. It contains
 protocol identity, exact denominators, aggregate counts, exclusions, decision-predicate result,
 limitations, and a digest of the final private pseudonymous export. Canonicalize each JSON record
 with RFC 8785, compute SHA-256 per record, sort a manifest bytewise by relative UTF-8 path, and
-compute SHA-256 over its LF-ended `<digest><space><space><path>` lines. Record the algorithm and
-manifest root. A privacy review must pass before the evidence record is committed.
+compute SHA-256 over its LF-ended `<digest><space><space><path>` lines. The manifest must bind the
+trial lock, recruitment lock, static roster, append-only candidate events, role decisions,
+interview records, packets, reviewer decisions, resolutions, deletion receipts, protocol
+deviations, classification lock, aggregation implementation, and private aggregate. `prelisted_at`
+alone is not evidence that the roster preceded outreach. Record the algorithm and manifest root. A
+privacy review must pass before the evidence record is committed.
+
+The decision-bearing command is `dv01_validator.py validate-trial`. It accepts an exact private
+trial directory, rejects unknown files and symlinks, recomputes frozen artifact and classification
+roots, joins lifecycle evidence to the corresponding records, derives classifications through both
+reviewer decisions and any resolution, verifies required deletion receipts and internal artifact
+absence, then derives the aggregate. Caller-supplied final classifications, denominator flags,
+early-stop counts, and manifest roots are not accepted at this boundary.
+
+For an approved early stop, the same command accepts the exact early-stop inventory without
+classification artifacts. It derives the trigger from the hash-linked events, requires separately
+verified privacy or safety evidence when applicable, validates retained role and completed-record
+joins, validates recording and withdrawal deletion receipts from lifecycle facts, manifests any
+protocol deviations, and returns only `INSUFFICIENT_EVIDENCE`. Outcome-derived fields are `null`
+with `outcome_counts_available: false`; the completed denominator remains an exact observed count.

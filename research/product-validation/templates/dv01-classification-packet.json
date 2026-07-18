@@ -1,4 +1,6 @@
 {
+  "schema": "inferspec.dv01-classification-packet",
+  "schema_version": 0,
   "protocol_version": "dv01-v0-draft",
   "interview_id": "INTERVIEW-PSEUDONYM",
   "source_record_sha256": "PENDING",

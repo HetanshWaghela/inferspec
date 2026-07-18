@@ -17,6 +17,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  dv01-python:
+    name: DV-01 Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Install Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Validate DV-01 research tooling
+        run: |
+          python -m unittest discover -s research/product-validation/tools -p 'test_dv01_*.py'
+          python research/product-validation/tools/dv01_validator.py check-templates research/product-validation/templates
+          python research/product-validation/tools/dv01_validator.py check-policy research/product-validation/policy/dv01-v0-draft.json
+
   quality:
     name: Quality gates
     runs-on: ubuntu-latest
@@ -26,14 +49,19 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
-      - name: Verify llama.cpp baseline and correction candidate
-        run: cargo run --locked -p xtask -- verify-llama-candidate
       - name: Install Python 3.12 for the independent validator
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
+      - name: Validate DV-01 research tooling
+        run: |
+          python -m unittest discover -s research/product-validation/tools -p 'test_dv01_*.py'
+          python research/product-validation/tools/dv01_validator.py check-templates research/product-validation/templates
+          python research/product-validation/tools/dv01_validator.py check-policy research/product-validation/policy/dv01-v0-draft.json
+      - name: Verify llama.cpp baseline and correction candidate
+        run: cargo run --locked -p xtask -- verify-llama-candidate
       - name: Check formatting
         run: cargo fmt --all --check
       - name: Lint all targets and features
@@ -211,14 +239,19 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
-      - name: Verify llama.cpp baseline and correction candidate
-        run: cargo run --locked -p xtask -- verify-llama-candidate
       - name: Install Python 3.12 for the independent validator
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
+      - name: Validate DV-01 research tooling
+        run: |
+          python -m unittest discover -s research/product-validation/tools -p 'test_dv01_*.py'
+          python research/product-validation/tools/dv01_validator.py check-templates research/product-validation/templates
+          python research/product-validation/tools/dv01_validator.py check-policy research/product-validation/policy/dv01-v0-draft.json
+      - name: Verify llama.cpp baseline and correction candidate
+        run: cargo run --locked -p xtask -- verify-llama-candidate
       - name: Run workspace tests
         run: cargo test --workspace --all-features --locked
       - name: Run Candle acceptance tests

@@ -1,0 +1,14 @@
+{
+  "schema": "inferspec.dv01-protocol-deviation",
+  "schema_version": 0,
+  "protocol_version": "dv01-v0-draft",
+  "trial_id": "TRIAL-PSEUDONYM",
+  "deviation_id": "DEVIATION-PSEUDONYM",
+  "category": "PENDING",
+  "detected_at_utc": "PENDING",
+  "detail_sha256": "PENDING",
+  "approved_at_utc": "PENDING",
+  "approved_by": "APPROVER-PSEUDONYM",
+  "effect_on_denominator": "unreliable",
+  "outcome_data_not_inspected_attestation": false
+}

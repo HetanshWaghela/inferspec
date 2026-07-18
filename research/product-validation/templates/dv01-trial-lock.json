@@ -1,0 +1,22 @@
+{
+  "schema": "inferspec.dv01-trial-lock",
+  "schema_version": 0,
+  "trial_id": "TRIAL-PSEUDONYM",
+  "protocol_version": "dv01-v0-draft",
+  "protocol_commit": "PENDING",
+  "protocol_sha256": "PENDING",
+  "profile_sha256": "PENDING",
+  "consent_version": "PENDING",
+  "consent_sha256": "PENDING",
+  "interview_script_sha256": "PENDING",
+  "validator_sha256": "PENDING",
+  "schema_bundle_sha256": "PENDING",
+  "role_rubric_sha256": "PENDING",
+  "aggregation_implementation_sha256": "PENDING",
+  "recruitment_message_sha256": "PENDING",
+  "cluster_normalization_sha256": "PENDING",
+  "nonresponse_cadence_id": "PENDING",
+  "created_at_utc": "PENDING",
+  "approved_by": "PENDING",
+  "approval_attestation_id": "PENDING"
+}

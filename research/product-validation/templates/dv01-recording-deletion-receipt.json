@@ -1,0 +1,13 @@
+{
+  "schema": "inferspec.dv01-recording-deletion-receipt",
+  "schema_version": 0,
+  "protocol_version": "dv01-v0-draft",
+  "trial_id": "TRIAL-PSEUDONYM",
+  "interview_id": "INTERVIEW-PSEUDONYM",
+  "transcript_verified_at_utc": "PENDING",
+  "deletion_due_at_utc": "PENDING",
+  "deleted_at_utc": "PENDING",
+  "verified_by": "VERIFIER-PSEUDONYM",
+  "policy_version": "PENDING",
+  "recording_store_receipt_sha256": "PENDING"
+}

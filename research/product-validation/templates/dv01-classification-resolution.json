@@ -1,10 +1,13 @@
 {
+  "schema": "inferspec.dv01-classification-resolution",
+  "schema_version": 0,
   "protocol_version": "dv01-v0-draft",
   "packet_sha256": "PENDING",
   "reviewer_1_decision_sha256": "PENDING",
   "reviewer_2_decision_sha256": "PENDING",
+  "resolved_at_utc": "PENDING",
   "classification": "PENDING",
-  "qualifying_family": "PENDING",
+  "qualifying_family": null,
   "reason_code": "PENDING",
   "resolver_id": "PENDING"
 }
