@@ -5,8 +5,10 @@
 - **Approval date:** 2026-07-18
 - **Decision owner:** InferSpec architect
 - **Governing plan:** `inferspec_final_flexible_plan.md`
-- **Current branch evidence:** `feat/llama-cpp-proof-spike` at
-  `50a0b49344e18fd0419701bec574984c85874f73`
+- **Repository evidence snapshot:** `feat/llama-cpp-proof-spike` at
+  `dc70d8e543d7998ea74359951d449551647c4afd`, before the draft companion below
+- **Approved direction companion:** [`thin-layer-adoption-plan.md`](thin-layer-adoption-plan.md),
+  which preserves future options but authorizes no implementation or product claim
 - **Scope:** Validate whether InferSpec creates repeated external value before broad product
   expansion
 
