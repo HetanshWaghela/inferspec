@@ -16,6 +16,9 @@ repository root and `decisions/`.
 
 - [`../../decisions/dv01-incident-interview-protocol.md`](../../decisions/dv01-incident-interview-protocol.md)
   defines recruitment, consent, evidence, aggregation, and privacy controls.
+- [`dv01-sourcing-channel-options.md`](dv01-sourcing-channel-options.md) records audited,
+  channel-level sourcing options. It contains no candidate roster and authorizes no candidate
+  identification, moderator contact, or outreach.
 - [`../../decisions/dv02-historical-corpus-preregistration.md`](../../decisions/dv02-historical-corpus-preregistration.md)
   defines the four-stage historical-corpus lock and fair baseline duel.
 - [`templates/dv01-candidate-ledger.csv`](templates/dv01-candidate-ledger.csv) is the private
