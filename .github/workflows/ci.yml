@@ -1,8 +1,9 @@
 name: CI
 
 on:
-  push:
-  pull_request:
+  # Automatic CI is temporarily disabled to conserve GitHub Actions minutes.
+  # Keep a manual trigger so the workflow remains available when re-enabled.
+  workflow_dispatch:
 
 permissions:
   contents: read
