@@ -1,0 +1,74 @@
+{
+  "protocol_version": "dv01-v0-draft",
+  "interview_id": "INTERVIEW-PSEUDONYM",
+  "candidate_id": "CANDIDATE-PSEUDONYM",
+  "segment": "PENDING",
+  "administration": {
+    "interview_date_band": "PENDING",
+    "interviewer_id": "INTERVIEWER-PSEUDONYM",
+    "duration_minutes": 0,
+    "role_scope_category": "PENDING",
+    "release_or_runtime_decision_responsibility": false
+  },
+  "consent": {
+    "consent_version": "PENDING",
+    "consent_sha256": "PENDING",
+    "collected_before_incident_questions": false,
+    "notes": false,
+    "pseudonymous_private_storage": false,
+    "recording": false,
+    "anonymized_aggregation": false,
+    "follow_up": false,
+    "private_pilot_discussion": false,
+    "direct_quote": false,
+    "withdrawal_right_acknowledged": false,
+    "confidentiality_level": "PENDING",
+    "withdrawal_deadline": "PENDING",
+    "retention_deadline": "PENDING"
+  },
+  "incident": {
+    "occurred_in_previous_12_months": false,
+    "date_band": "unknown",
+    "change_trigger_category": "PENDING",
+    "observed_outcome_category": "PENDING",
+    "affected_boundary": "PENDING",
+    "qualifying_family_candidate": "PENDING",
+    "discovery_channel": "PENDING",
+    "current_workflow_category": "PENDING",
+    "tools_used_categories": [],
+    "disabled_pinned_rebuilt_or_rolled_back_categories": [],
+    "accepted_evidence_category": "PENDING",
+    "missing_prevention_check_category": "PENDING",
+    "reproduction_effort_band": "unknown",
+    "localization_effort_band": "unknown",
+    "hands_on_diagnosis_effort_band": "unknown",
+    "elapsed_wait_time_band": "unknown",
+    "machine_execution_time_band": "unknown",
+    "people_involved_band": "unknown",
+    "false_leads_count_band": "unknown",
+    "performance_only": false,
+    "release_or_upgrade_decision_changed": false,
+    "artifact_sharing_constraint_category": "PENDING"
+  },
+  "exploratory_performance_incident": {
+    "reported": false,
+    "change_trigger_category": "PENDING",
+    "observed_outcome_category": "PENDING",
+    "hands_on_diagnosis_effort_band": "unknown"
+  },
+  "requested_value_categories": [],
+  "pilot": {
+    "historical_case_exists": false,
+    "participant_controls_or_can_authorize_case": false,
+    "case_can_be_shared_publicly": false,
+    "case_can_be_used_privately": false,
+    "concrete_follow_up_committed": false,
+    "evidence_level": "none",
+    "sharing_conditions_category": "PENDING"
+  },
+  "redaction_review": {
+    "contains_direct_identifier": false,
+    "contains_secret_or_customer_data": false,
+    "safe_for_private_pseudonymous_export": false
+  }
+}

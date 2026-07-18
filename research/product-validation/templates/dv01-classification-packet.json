@@ -1,0 +1,12 @@
+{
+  "protocol_version": "dv01-v0-draft",
+  "interview_id": "INTERVIEW-PSEUDONYM",
+  "source_record_sha256": "PENDING",
+  "incident": {
+    "occurred_in_previous_12_months": false,
+    "change_trigger_category": "PENDING",
+    "observed_outcome_category": "PENDING",
+    "affected_boundary": "PENDING",
+    "performance_only": false
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "template_only": true,
+  "trial_id": "PENDING",
+  "protocol_version": "dv02-v0-draft",
+  "lock_stage": "eligibility",
+  "created_at": "PENDING",
+  "pre_lock_governing_commit": "PENDING",
+  "artifacts_root_sha256": "PENDING",
+  "parent_lock_ids": {
+    "protocol_lock_sha256": "PENDING"
+  },
+  "reviewer_attestations": [
+    {
+      "reviewer_id": "REVIEWER-PSEUDONYM",
+      "artifacts_root_sha256": "PENDING",
+      "attestation_sha256": "PENDING"
+    }
+  ]
+}

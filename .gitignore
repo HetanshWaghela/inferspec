@@ -14,3 +14,6 @@ __pycache__/
 /artifacts/
 /runs/
 /corpus/private/
+
+# Pseudonymous product-research records are still private. Ignoring is not encryption.
+/research/product-validation/private/
