@@ -1,7 +1,6 @@
 # F-08 trusted replay scope for Gate A
 
-- **Status:** Draft scoped companion to F-08; pending architect acceptance; does not supersede or
-  amend F-08
+- **Status:** Accepted scoped companion to F-08; does not supersede or amend F-08
 - **Task:** `W1.0`
 - **Companion to:** [`f08-runner-containment.md`](f08-runner-containment.md)
 - **Governing source:** [`inferspec_final_flexible_plan.md`](../inferspec_final_flexible_plan.md),
