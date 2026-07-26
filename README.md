@@ -38,3 +38,25 @@ python3 research/product-validation/tools/dv01_validator.py check-policy \
 Generated fixtures, run artifacts, and engine outputs must not be committed unless they have been
 explicitly promoted into the public test corpus. Never place credentials in adapter environments or
 fixture bundles.
+
+## W1.1a Rust ISA evidence
+
+The source-controlled launcher below is the only W1.1a build evidence path. It rejects ambient
+Rust compiler and target-flag overrides before Cargo starts, runs fixed locked root and Candle
+requests, and leaves its JSON report in a temporary directory:
+
+```sh
+python3 tools/w1_1a_rust_isa_evidence.py
+```
+
+The accepted Candle exception is available only on the reviewed Apple AArch64 host and target,
+with the accepted lockfile bytes and positive FP16 capability probe. The launcher records generic,
+feature-free host-support compilation and target-only `+fp16` compilation separately. Direct Cargo
+commands are not W1.1a evidence.
+
+The retained generic-only Candle control is a fixed negative control, not positive evidence. It
+must fail with the expected `fullfp16` diagnostic:
+
+```sh
+python3 tools/w1_1a_rust_isa_evidence.py --candle-generic-control
+```
