@@ -1,611 +1,644 @@
 # InferSpec execution plan — Gate A completion
 
-- **Status:** Draft for review. Authorizes no product claim.
-- **Research snapshot:** 2026-07-25
-- **Revision:** 3 — **latest execution plan.** See §10 for revision history.
+- **Status:** Revision 5 draft for architect review. The audit `PAUSE` remains in force until this
+  revision is accepted; this document alone authorizes no implementation or product claim.
+- **Evidence snapshot:** 2026-07-26
+- **Revision:** 5 — latest execution plan. See §10.
 - **Owner:** InferSpec architect
 - **Governing source:** [`inferspec_final_flexible_plan.md`](inferspec_final_flexible_plan.md).
-  That document remains normative. This one sequences work inside it.
-- **Companions:** [`decisions/thin-layer-adoption-plan.md`](decisions/thin-layer-adoption-plan.md),
-  [`decisions/product-validation-plan.md`](decisions/product-validation-plan.md),
-  [`decisions/f08-runner-containment.md`](decisions/f08-runner-containment.md),
-  [`decisions/f10-scientific-controls.md`](decisions/f10-scientific-controls.md)
-- **Scope:** Complete Gate A acceptance items **5, 6, and 9**. Sequence but do not complete item 8.
-  Confirm the status of item 1 before work begins (§3).
+  That document remains normative. If this plan conflicts with it, the governing plan wins.
+- **Required evidence records:**
+  [`decisions/gate-a-scope-premise-audit.md`](decisions/gate-a-scope-premise-audit.md),
+  [`decisions/gate-a-scope-premise-audit-addendum.md`](decisions/gate-a-scope-premise-audit-addendum.md),
+  [`decisions/llama-cpp-b10107-ubsan-retest.md`](decisions/llama-cpp-b10107-ubsan-retest.md),
+  [`decisions/f08-runner-containment.md`](decisions/f08-runner-containment.md), and
+  [`decisions/f10-scientific-controls.md`](decisions/f10-scientific-controls.md).
+- **Corrected scope:** complete Gate A items **1, 2, 4, 5, 6, 8, and 9**. Preserve items **3 and
+  7** with regression evidence. Item 8 is part of Gate A and must precede item 9.
 
-This plan changes no normative semantics. It does not touch the immutable v0 mathematical profile,
-D1-D16, Gate A acceptance criteria, comparison policy, security policy, or the ordering of
-Phases A-E. It reorders work across **A4** (scientific controls) and **A5** (actionability), and
-specifies what the oracle stack asserts.
+This revision changes no mathematical semantics, Gate A criterion, accepted comparison policy,
+security policy, or phase ordering. Where new semantics are required, it schedules an explicit
+architect-reviewed successor decision before production code.
 
 ---
 
-## 1. Why this plan exists now
+## 1. Evidence baseline and design conclusions
 
-Quantization and inference changes are usually checked at two levels. End-to-end eval metrics
-(perplexity, MMLU) answer "is the model still good." Stricter checks (exact token match, and SQNR
-on intermediate results) answer "did this implementation regress against the previous one."
-InferSpec targets the second class, and it identifies which *existing* Gate A item is the headline
-capability rather than plumbing. It adds no scope.
+### 1.1 Gate A baseline
 
-### The gap, stated precisely
+The blocking audit replaced Revision 4's scope premise with evidence:
 
-Exact token match is the check practitioners want and cannot keep green. vLLM's own model tests
-(`tests/models/utils.py`, `check_logprobs_close`) deliberately tolerate greedy-token mismatches and
-fall back to comparing top-k logprob *set overlap*, because strict equality is too brittle against
-batch-size and kernel-selection nondeterminism. The unmet need is therefore not "compute a numeric
-comparison" — torchao's `compute_error` has done that for years. It is:
-
-> Hold the execution environment still enough that token-exactness becomes a signal instead of
-> noise, and when it still diverges, say precisely where.
-
-A4's first-divergence ladder and A5's deterministic replay command already exist in the governing
-plan for this purpose. This document promotes them ahead of the reducer.
-
-### The exact-match boundary — where token exactness is legitimate
-
-Reading TorchAO's `kernel_preference` tests confirms a sharp, principled line. `KernelPreference`
-(`torchao/quantization/quantize_/common/kernel_preference.py`, introduced in PR #2463) is an enum —
-`AUTO`, `TORCH`, `MSLK`, `EMULATED`, `TRITON` — that selects the scale-computation function, the
-quantize function, and the downstream matmul op together. Pinning it constrains the whole compute
-path to one implementation. What their tests then assert splits cleanly:
-
-| Comparison | Assertion used | Why |
+| Gate A item | Current status | Consequence for this plan |
 |---|---|---|
-| Primitive op vs. an independently written reference formula, **same** kernel preference | `torch.testing.assert_close(..., atol=0, rtol=0)` — bit-exact (`test/quantization/test_quant_primitives.py::test_float8_blockwise_scaling`) | Same code path, same rounding. Exactness is the correct bar |
-| Static vs. dynamic quantization flow, **same** pinned kernel | `assert torch.equal(y_dynamic, y_static)` (`test/prototype/mx_formats/test_inference_workflow.py`) | Same kernel, identical inputs |
-| **Across** kernel preferences (TORCH vs MSLK vs AUTO) | `compute_error(res, res_ref) > 28` — SQNR, not exact (`test_kernel_preference_numerical_equivalence`, PR #2651) | Different kernels compute the scale differently: one does `max_abs/MAX_FP8` and divides, the other does `MAX_FP8/max_abs` and inverts. Different rounding, different mm op. Bit-exactness is not expected and would be wrong to demand |
+| 1. 1,000 generated fixtures are structurally valid | **Open** | W2 must implement the capped generator and publish the exact denominator/result |
+| 2. At least 99% load on all initial adapters, or every failure is typed and explained | **Open** | W3 must run a per-adapter campaign; the paused llama.cpp path is blocking |
+| 3. Reference and independent validator agree | **Satisfied by focused evidence** | Preserve the three-test F-06 result as a regression gate |
+| 4. Two clean reference adapters produce zero unresolved divergences | **Open** | W3 must first identify the exact pair, then run and report the campaign |
+| 5. Five named seeded-fault classes are detected | **Open** | W2 owes execution evidence and per-class detection rates |
+| 6. Earliest observable divergence is correct for seeded faults | **Open** | W1 supplies the mechanism; W2 supplies ground-truth campaigns |
+| 7. Repeatability precedes differential judgment | **Satisfied by control evidence** | Preserve the opaque `StableRepeatability` boundary and focused tests |
+| 8. Reducer produces a smaller still-failing path-preserving stock-build reproducer | **Open** | W4 is now in scope |
+| 9. A clean checkout replays that reproducer with one command | **Open** | W4 can claim it only after item 8 exists |
 
-**The rule this gives InferSpec, and it is now a design constraint rather than an aspiration:**
+Gate A is incomplete. No workstream may convert a mechanism into an acceptance claim without the
+campaign or artifact named by the governing criterion.
 
-> Token exactness is the correct verdict when the two runs share a compute path — same engine, same
-> pinned context, different build or different environment axis. Across genuinely different
-> implementations, exactness is the wrong bar and a tolerance-based verdict is the honest one.
+### 1.2 W0 result
 
-This is a correction to how an earlier revision framed the work. Cross-engine comparison (Candle vs
-llama.cpp) is the *different-kernel* case: it is structurally like TORCH vs MSLK, and demanding
-bit-exactness there would be a category error. Where InferSpec can legitimately assert exactness is
-the same-engine case — build-to-build drift, thread-count sensitivity, flag sensitivity.
+W0 is complete. Stock llama.cpp b10107 at `c0bc8591` still executes the known graph-size undefined
+behavior under unsuppressed, halt-on-first-error UBSan. The result is recorded in
+`decisions/llama-cpp-b10107-ubsan-retest.md`.
 
-Both W4 targets happen to be exactly that case: #16942 is one binary at `-t 25` versus `-t 26`, and
-#14848 is llama.cpp b4712 versus b4713. Neither is cross-engine. That is not luck; it is the reason
-they are the persuasive demonstrations.
+Consequences:
 
-### The cross-release harness that does exist, and what it costs to keep
+- the llama.cpp stock path remains `PAUSE`;
+- recency is not evidence of sanitizer closure;
+- no suppression, silent re-pin, or patched-as-stock identity is allowed;
+- the old W4 historical demonstration cannot proceed and, independently, belongs to Phase B.
 
-An earlier revision of this plan claimed torchao had no cross-release regression harness. **That was
-wrong**, and the correction is more useful than the error was.
+### 1.3 Research conclusions carried forward from the Claude planning session
 
-`test/integration/test_load_and_run_checkpoint.py` does exactly this. It downloads three artifacts
-from a version-tagged HuggingFace repo (for example
-`torchao-testing/single-linear-Int4WeightOnlyConfig-v2-0.13.dev`): `model.pt`, a checkpoint
-quantized by that older torchao version; `model_inputs.pt`; and `model_output.pt`, the output
-computed at save time. It loads the checkpoint with *current* code, runs a forward pass, and
-asserts:
+The 2026-07-25 Claude session and its adversarial audits produced useful constraints that survive
+the scope correction:
 
-```python
-self.assertTrue(torch.equal(output, ref_output))
-```
+1. **Exact-match boundary.** Token exactness is a legitimate verdict only when two runs share a
+   compute path. Across genuinely different implementations, a reviewed tolerance policy is the
+   honest regime. TorchAO's `kernel_preference` tests use the same split: exact equality within one
+   pinned implementation, SQNR across different kernels.
+2. **Existing cross-release precedent.** TorchAO does have a bit-exact cross-release checkpoint
+   harness. Its H100-only execution, off-repository hand-built baselines, and version-bump skip
+   guards show the maintenance cost InferSpec should reduce; the project must not claim that no
+   such prior art exists.
+3. **Pin a small verified context.** Batch/ubatch shape, thread count and affinity, build ISA,
+   runtime dispatch, FMA policy, attention path, seed, compiler, and backend options are
+   load-bearing. Record only descriptive fields separately; fail closed on unverifiable required
+   pins.
+4. **Reuse the fixture bundle.** `crates/fixture` already owns the canonical content-addressed
+   bundle. Replay and reduction extend it; they do not create parallel formats.
+5. **Cap generation.** Gate A needs deterministic validity-by-construction generation and the five
+   named fault classes, not a research fuzzer.
+6. **Reduction needs a stable predicate.** Validity, failure identity, uninstrumented/stock
+   confirmation, and dispatch class must survive each accepted shrink.
 
-Bit-exact, across releases, same config path. Its docstring says the purpose plainly: "to make sure
-there is no BC breaking changes when we make changes to tensor subclass implementations." Added in
-PR #2792 (2025-08-20), still maintained in 2026 (PR #4111), and it runs in CI via
-`.github/workflows/1xH100_tests.yml`.
-
-**This strongly confirms the plan's central premise rather than undermining it.** A well-resourced
-project independently concluded that same-compute-path-across-versions is exactly where bit-exact
-comparison is the right bar, and built the harness to enforce it. The disagreement-with-InferSpec
-reading would be that the problem is solved. Read the gating instead:
-
-```python
-@unittest.skipIf(not torch.cuda.is_available(), "Need CUDA available")
-@unittest.skipIf(not is_sm_at_least_90(), "Checkpoints are produced in SM90+")
-@unittest.skipIf(is_fbcode(), ...)
-@unittest.skipIf(torch_version_at_least("2.11.0.dev"),
-                 "Checkpoints need to be regenerated for torch >= 2.11.0")
-```
-
-Four observations, all read directly from the source:
-
-1. **It requires an H100.** No CPU coverage at all.
-2. **It self-disables on a torch version bump** until someone manually regenerates and re-uploads
-   checkpoints. The harness is off, by construction, during exactly the window when the underlying
-   framework changed most.
-3. **The baselines live outside the repository**, on the Hub, and must be produced by hand. There is
-   no mechanism that generates them.
-4. **The model is `nn.Sequential(nn.Linear(32, 256))`** — one linear layer, five configs. It is a
-   tensor-subclass serialization check, not a model-behavior check.
-
-So the design constraint for InferSpec is sharper than "nobody does this." It is: *the discipline is
-correct and a serious project maintains it by hand, at a cost high enough that coverage lapses on
-version bumps and never reaches CPU.* Baseline generation, replay on commodity hardware, and
-surviving a dependency bump without going dark are the parts that make it affordable. That is the
-same list as W1 and W2.4.
+External maintainer comments and public incidents motivated the investigation but are not Gate A
+evidence or DV-01 product validation.
 
 ---
 
-## 2. What the codebase actually has
+## 2. Invariants no workstream may weaken
 
-Verified 2026-07-25 on `feat/llama-cpp-proof-spike` at `0ef1402`. This inventory is complete; an
-earlier revision omitted four crates and the adapter tree, which is why §3 now questions the scope
-premise rather than asserting it.
-
-| Component | Lines | State |
-|---|---:|---|
-| `crates/reference` | 2245 | Real |
-| `crates/schema` | 1738 | Real. Typed validation, canonical JSON, content identities |
-| `crates/normalize` | 1069 | Real. Canonical normalizer, `identity.rs`, logical points |
-| `crates/oracles` | 1058 | Real. `ComparisonProfile`, `RepeatabilityProbe`, `SelfNoise`, `StableRepeatability`, tie classification, `Comparator` |
-| `crates/runner` | 982 | Real. Containment per `decisions/f08-runner-containment.md` |
-| `crates/fixture` | 800 | **Real, and load-bearing for W1.** Content-addressed bundle store: `manifest.canonical.json`, `model.safetensors`, `scenario.canonical.json`, `provenance.canonical.json`, BLAKE3 hashing |
-| `crates/protocol` | — | Real. Frames, blobs, sessions, observation ABI |
-| `adapters/reference`, `adapters/candle`, `adapters/llama-cpp` | ~3.6k | Real crates, workspace-excluded |
-| `crates/gen` | 54 B | **Stub** |
-| `crates/reduce` | 46 B | **Stub** |
-| `crates/cli` | 137 B | **Stub** |
-| `.cargo/config.toml` | — | **Absent** — no ISA baseline is pinned |
-
-Two existing design decisions constrain everything below.
-
-**The repeatability gate is better than what the incumbents do — preserve it.**
-`StableRepeatability` has no public constructor, and `Comparator::prepare` requires one. A
-nondeterministic engine therefore *cannot reach token comparison*: it is a type error, not a runtime
-warning. vLLM loosened its oracle when it hit nondeterminism; InferSpec's type system refuses to
-judge until the context is stable.
-
-**The bundle format already exists.** `crates/fixture` is exactly the container pattern a replay
-bundle needs. W1.2 extends it. Designing a second, parallel bundle format would be the single
-worst outcome of this plan.
+1. **Repeatability remains unforgeable.** `StableRepeatability` keeps no public constructor and
+   remains required by `Comparator::prepare`. Do not add a bypass, feature flag, or test-only type
+   to production.
+2. **F-10 ordering is strict:** same-engine repeatability, exact-tie classification, reviewed
+   near-tie policy, reviewed numerical policy. The first failure or unavailable stage is terminal.
+3. **The exact-match boundary constrains the F-10 successor; it does not override current F-10.**
+   Until the successor is accepted, production must continue returning
+   `PolicyUnavailable(NearTie)` where applicable.
+4. **Canonical JSON is primary.** Replay results, divergence reports, campaign summaries, and
+   reducer evidence use `crates/schema`; human-readable views are derived.
+5. **One bundle format.** Extend `crates/fixture` and its existing manifest, safetensors,
+   provenance, scenario, and BLAKE3 identity model.
+6. **Trusted proof scope only.** Until a stronger sandbox is separately accepted, run only reviewed,
+   locally built adapters and InferSpec-generated, digest-verified artifacts. Never inherit
+   credentials or ambient adapter environments.
+7. **Stock and instrumented identities remain distinct.** Instrumentation may localize; an
+   instrumented-only failure cannot satisfy item 8.
+8. **No generated fixture, run output, engine output, model artifact, or reducer result is committed.**
+   Commit schemas, code, commands, and evidence records; store campaign artifacts outside Git by
+   content identity.
+9. **Generator RNG is portable and pinned exactly.** Use `rand_chacha` or `rand_pcg`; never
+   `StdRng`, `SmallRng`, or `usize` sampling.
+10. **No Phase B work before Gate A review.** Historical llama.cpp reproductions are Phase B
+    candidates, not Gate A demonstrations.
 
 ---
 
-## 3. Scope premise — confirm before starting
+## 3. Blocking decisions
 
-This plan assumes Gate A items 5, 6, 8, and 9 are what remain. That assumption is **not fully
-verified** and one item looks open:
+Revision 5 makes the missing decisions explicit instead of hiding them in implementation.
 
-**Gate A item 1** requires "1,000 generated in-profile fixtures are structurally valid."
-`crates/gen` is a 54-byte stub, so nothing has generated fixtures at scale. If item 1 is open, it
-rides on the same generator build as W2.4 and must be in that workstream's exit criteria.
+### W1.0 — F-08 trusted replay scope (S, decision only)
 
-**Items 2, 3, 4, 7** (adapter load rate, reference-vs-validator agreement, two-clean-reference
-divergences, repeatability measured before judgment) are assumed satisfied by the existing
-`reference`, `schema`, `oracles`, and `adapters` work, but this plan did not audit that claim.
+Write a successor or scoped companion record before replay code:
 
-**Action before W1 starts:** one pass over Gate A items 1-4 and 7 against the repo, recorded in
-`decisions/`. It is cheap and the entire scope line depends on it. Do not skip it because the
-answer seems obvious.
+- Gate A replay is restricted to reviewed source identities, locally built adapter executables,
+  and InferSpec-generated digest-verified fixture bundles.
+- A clean checkout may build and run those trusted identities through the existing runner.
+- Arbitrary downloaded executables, arbitrary external model artifacts, shells, ambient `PATH`,
+  credentials, and parent environments remain excluded.
+- Portable capsule export is data export, not authorization to execute an untrusted engine.
+
+The recommended disposition is this narrow trusted scope, not a rushed general-purpose sandbox.
+If Gate A truly requires arbitrary third-party executables or artifacts, stop and write the
+stronger-sandbox decision anticipated by F-08.
+
+### W1.P — F-10 comparison-policy successor (S-M, evidence then decision)
+
+Revision 4's W2.2-W2.3 threshold/verdict proposal is absorbed here. In Revision 5, production
+verdict work in W1.3, W2.3, and W2.5 is blocked until this completes.
+
+1. Collect a preregistered, non-verdict calibration set from normalized observations:
+   same-engine repetitions, same-compute-path build/control comparisons, exact ties, constructed
+   near ties, and clean cross-implementation controls. Current production behavior remains
+   terminal while this evidence is gathered.
+2. Define a reviewed workload/comparability identity. `ExecutionContextId` is not silently reused
+   as a cross-engine identity.
+3. Publish a new exact canonical comparison artifact and loader path that preserves repeatability
+   and exact-tie gates.
+4. Encode two explicit regimes:
+   - **shared compute path:** exact observation/token equality is permitted after the gates;
+   - **different implementations:** only the reviewed near-tie and numerical policy may issue a
+     verdict.
+5. State inclusivity, finite-value behavior, unsupported cases, and how top-token margins interact
+   with token-level claims. Do not infer a tolerance from TorchAO's tables.
+
+Metric computation may be implemented earlier only as descriptive evidence that cannot issue a
+production verdict, ratify a threshold, or bypass F-10.
+
+### W3.0 — initial-adapter and item-4 interpretation record (S, decision only)
+
+Before the W3 campaigns, record:
+
+- whether Gate A item 4's “two clean reference adapters” means the mathematical and
+  execution-contract reference modes described by the governing plan, or an explicitly named pair
+  of clean adapter implementations;
+- the exact two identities and why they qualify as clean;
+- whether an execution-contract reference must be implemented for the v0 relations;
+- confirmation that D8 still means reference + Candle CPU + llama.cpp CPU for item 2.
+
+Do not silently count Candle or llama.cpp as a “reference adapter.” If the governing wording cannot
+be satisfied by existing implementations, add the missing reference mode or obtain an explicit
+governing amendment.
+
+### W3.1 — llama.cpp initial-adapter disposition
+
+The initial-adapter campaign cannot silently omit llama.cpp while it is sanitizer-red. Prefer
+resumption, but respect item 2's explicit alternative for typed, explained failures. Resume only if:
+
+1. upstream replaces the graph-size null-pointer arithmetic and the trait-function-cast family with
+   reviewed defined behavior, or the architect explicitly changes D8 through the governing process;
+2. a new commit, tree, source inventory, license, and build identity is locked;
+3. source/build checks, graph signatures, repeatability, stock/instrumented parity, ASan,
+   unsuppressed UBSan, clean-checkout, and portability evidence all pass;
+4. no tolerance, semantic, observation, or capability rule is weakened.
+
+The existing non-stock b9986 correction remains sanitizer-red on Linux x86_64 and cannot be called
+a clean initial adapter. b10107 is also red. If no qualifying source exists, W3.0 must decide
+whether the recorded source-level `PAUSE` is a typed, explained unavailable-adapter cause under item
+2. If accepted, W3.2 still includes llama.cpp in its denominator and reports no load-rate success
+for it; if not accepted, Gate A remains `PAUSE`. Never omit the adapter or imply it loaded.
 
 ---
 
 ## 4. Workstreams
 
-Five workstreams. W0 is a day-one parallel probe. W1 is the critical path. W2 depends on W1's
-context pinning. W3 is independent. W4 depends on W0 and W1.
+Sizes are coarse: **S** = days, **M** = one to three weeks, **L** = more than a month.
 
-Sizes are rough and deliberately coarse: **S** = days, **M** = 1-3 weeks, **L** = over a month.
+### W1 — deterministic context, replay mechanism, and policy-governed report (M-L)
 
----
+**Delivers:** replay and localization mechanisms. It does **not** by itself satisfy item 6 or item
+9.
 
-### W0 — UBSan retest (S) — start immediately, in parallel
+#### W1.0 — containment decision
 
-The llama.cpp adapter is paused at build **b9986** (commit `91c631b2`, 2026-07-13) per
-`decisions/llama-cpp-b9986-ubsan-review.md` and commit `b6136f5`. Research finding, 2026-07-25:
+Complete the F-08 scoped decision in §3 before replay execution.
 
-- Latest upstream release is **b10107** (commit `c0bc8591`, 2026-07-24).
-- Across the 121 commits from b9986 to b10107, **no commit, PR, or issue mentions UBSan or
-  undefined behavior sanitizer**, and no file under `.github/workflows/*sanitiz*` changed.
-- `build-sanitize.yml` runs a sanitizer matrix, but for `UNDEFINED` the **test step is explicitly
-  skipped** (`if: matrix.sanitizer != 'UNDEFINED'`, commented "skip run in Debug - very slow"). It
-  compiles under `-fsanitize=undefined` and executes nothing.
+#### W1.1a — standalone Rust ISA pin (S)
 
-Upstream CI provides no signal either way, and there is no evidence the UB class was fixed. Re-run
-InferSpec's own UBSan repro against b10107 and record the result.
+Add `.cargo/config.toml` with an explicit portable CPU baseline and no `target-cpu=native`. The
+default candidate is `target-cpu=generic`; any per-target exception needs focused evidence and must
+remain explicit. Land this as a standalone commit.
 
-**This runs first because it is the cheapest action in the plan and it can invalidate all of W4.**
-If the UB persists, the pause stands, the reviewed-pin option from the existing decision record
-applies, and W4's demonstration needs rethinking. Learning that on day one is worth far more than
-learning it after W1 and W2 have landed.
+Verify that:
 
----
+- the configured flags are present in the effective build;
+- developer-global `RUSTFLAGS` cannot silently strengthen the ISA;
+- the reference and Candle adapter builds do not inherit a host-native baseline;
+- existing exact outputs and repeatability evidence remain unchanged.
 
-### W1 — Deterministic replay and first-divergence report (M-L)
+This is a build baseline, not proof that a binary carries every required pin.
 
-**Delivers:** Gate A acceptance **#9**, and the *mechanism* for **#6**. Item 6 requires correct
-localization "for seeded faults", so it is fully satisfied only once W2.4 lands. W1 alone cannot
-close it, and this plan does not claim otherwise.
+#### W1.1b — verified execution context and build provenance (M)
 
-**Why ahead of the reducer (#8):** the reducer shrinks a reproducer that must already be replayable
-on a clean checkout. Building `reduce` first optimizes an artifact nobody can re-run. Reduction also
-needs a *stable* interestingness oracle; without W1 every reduction step inherits environment noise
-and the reducer chases phantoms.
+Extend the existing identity/provenance seams with required versus advisory fields.
 
-#### W1.0 — Blocking dependency: containment (S, decision work)
+Required pins include, where applicable:
 
-`decisions/f08-runner-containment.md` restricts the proof-phase runner to "trusted adapters and
-trusted fixture generators; arbitrary external engines or model artifacts require a separate
-stronger-sandbox decision before integration."
+- batch and ubatch shape/size;
+- prefill/decode thread counts and CPU affinity;
+- build ISA baseline and runtime-dispatch policy;
+- FMA contraction and fast-math policy;
+- attention/flash-attention path;
+- sampling seed and greedy-decoding configuration;
+- compiler, source, build flags, backend options, binary identity, and dispatch signature.
 
-W1.2 runs engine binaries from a checkout that has never seen the original machine, and W4 targets
-llama.cpp directly. Both are the case F-08 flagged. Resolve this **before** W1.2, by one of:
+Adapter builds emit provenance into `crates/fixture`'s existing
+`provenance.canonical.json`. Replay verifies required fields and refuses a verdict on mismatch.
+Advisory fields are visibly labeled and never imply reconstitution.
 
-- scope replay to explicitly trusted, locally built adapters only (cheapest, probably sufficient
-  for Gate A), or
-- write the stronger-sandbox decision record F-08 anticipated.
+#### W1.2 — trusted `inferspec replay <bundle>` mechanism (M)
 
-Do not let this surface as a surprise at exit-criteria time.
+- Extend `crates/fixture`; do not create another replay-bundle format.
+- Keep local weights content-addressed by BLAKE3. A separately exported portable capsule may embed
+  bytes after explicit human export review.
+- Build/run only identities allowed by W1.0.
+- Reverify the fixture identity after the runner copies it into the private run directory.
+- On context, capability, or provenance mismatch, emit a typed no-verdict result.
+- Make the primary output canonical JSON with a stable exit status.
 
-#### W1.1 — Pin the execution context (M)
+The W1.2 exit check is deliberately weaker than Gate A item 9: from a clean checkout, one command
+can execute a known non-reduced fixture and emit a schema-valid context/repeatability result. It is
+mechanism evidence only.
 
-`crates/normalize/identity.rs` already captures run and environment identity. Extend it to a
-load-bearing pin set, and make `replay` **hard-fail** when the context cannot be reconstituted.
+#### W1.P — comparison-policy evidence and successor
 
-The pin set, ordered by measured impact:
+Complete §3's calibration and accepted F-10 successor before W1.3 can issue a production
+differential verdict.
 
-| Axis | Why it moves output | Control |
-|---|---|---|
-| Batch / ubatch size | Reduction split strategy is chosen from total batch size, not per-sample properties. Dominant source | llama.cpp `-b`/`-ub` (`common/arg.cpp:1543,1550`). Pin, and prefer batch size 1 for fixtures |
-| Thread count | Float addition is not associative; a different work partition reorders the sum | llama.cpp `-t`/`-tb` (`common/arg.cpp:1399,1409`), `--cpu-mask` (`common/common.cpp:349`); Candle `CANDLE_NUM_THREADS`, falling back to `RAYON_NUM_THREADS` |
-| CPU ISA baseline | AVX2 vs AVX512 vs NEON reassociate reductions differently | **Build-time only.** llama.cpp `GGML_NATIVE=OFF` plus explicit `GGML_AVX2`/`GGML_FMA`; Candle `rustc target-cpu`, compile-time `cfg!(target_feature)`, no runtime dispatch |
-| Runtime ISA dispatch | `GGML_CPU_ALL_VARIANTS=ON` builds several variants and picks by CPUID at load — the same binary uses different kernels on different machines | Must be `OFF`. Silent reproducibility hazard |
-| FMA contraction | Fusing multiply-add is one rounding instead of two | Pin `-ffp-contract`; keep `GGML_FMA` explicit rather than inherited |
-| Attention kernel | `--flash-attn` on and off are different kernels with different reduction strategies, and are not bit-comparable | Pin the flag; record it in the manifest |
-| Sampling seed | Sampling RNG only. **Does not address kernel reduction order** — a common misconception worth stating in the docs | llama.cpp `-s` (`common/arg.cpp:1868`); Candle `Device::set_seed` |
+#### W1.3 — policy-ordered divergence report (S-M)
 
-This decomposes into two pieces of very different size, which an earlier revision conflated:
+The canonical report follows the full oracle order:
 
-- **(S) Pin our own build.** Add `.cargo/config.toml` with an explicit `target-cpu` baseline rather
-  than `native`. Candle's own repo defaults to `target-cpu=native`, making its builds non-portable
-  and non-reproducible across machines; if our adapter inherits that, every result is machine-local.
-  Small change, outsized effect, land it first and standalone.
-- **(M) Verify the pin at replay time.** Proving a *given binary* was built with a given ISA
-  baseline, FMA setting, and flash-attention flag requires either build-time provenance embedded by
-  the adapter build, or binary introspection. This is real engineering, not a corollary of the
-  config file. `crates/fixture` already has a `provenance.canonical.json` slot; the natural design
-  is for adapter builds to emit provenance the store records, rather than replay sniffing binaries.
+1. fixture/capability/run completeness;
+2. same-engine repeatability and distinct-output count;
+3. exact-tie classification;
+4. near-tie-policy result;
+5. numerical-policy result and declared comparison regime;
+6. only then, a permitted token or tolerance-based differential verdict;
+7. earliest divergent token, if token comparison is permitted;
+8. earliest available logical observation crossing the reviewed rule;
+9. dispatch and stock/instrumented confirmation.
 
-**Design stance, borrowed from `rr` and Nix rather than MLflow/DVC/W&B:** capture a *small,
-load-bearing, verified* pin set and hard-fail on mismatch. Do not capture a broad descriptive
-manifest and hope. `rr` narrows nondeterminism to the process boundary and refuses to replay across
-incompatible CPU families; Nix fixed-output derivations fail on hash mismatch. MLflow and W&B record
-environment metadata descriptively and never verify it — a manifest that looks reassuring and
-guarantees nothing. Fields that cannot be verified belong in a clearly separated advisory section.
+Human-readable rendering is derived from the canonical artifact. An unavailable policy, context
+mismatch, nondeterminism, exact tie, unsupported case, or instrumentation sensitivity never becomes
+an engine accusation.
 
-**Do not claim more than is true.** Neither llama.cpp nor Candle ships batch-invariant kernels.
-vLLM (`VLLM_BATCH_INVARIANT=1`, beta, tracked in issue #27433, requires compute capability ≥ 8.0)
-and SGLang (`--enable-deterministic-inference`, restricted attention backends) have partial support
-on the GPU-serving side. The CPU/edge stack InferSpec targets has none. InferSpec's determinism
-comes from *process-level pinning*, not kernel guarantees, and the docs must say so plainly.
-
-#### W1.2 — `inferspec replay <bundle>` (M)
-
-Single command, clean checkout, no ambient environment assumptions.
-
-- **Extend `crates/fixture`.** It already provides content-addressed storage,
-  `manifest.canonical.json`, `model.safetensors`, and `provenance.canonical.json`. A replay bundle
-  is a fixture bundle plus a pin set and an expected-result record. Do not invent a second format.
-- **Weights by reference, not by value, in the common case.** The demonstration model is several
-  hundred MB. Local bundles should reference weights by BLAKE3 hash into the existing store;
-  full embedding is reserved for an explicitly exported portable capsule intended for a stranger.
-  Without this, every fixture variant duplicates hundreds of megabytes.
-- **On context mismatch: refuse to produce a verdict.** Report which pin could not be
-  reconstituted. A best-effort replay that silently changes ISA is worse than no replay.
-
-#### W1.3 — First-divergence report (S-M)
-
-**Canonical JSON first, human rendering derived from it.** `crates/schema` already provides
-canonical JSON, typed validation, and content identities, and
-`decisions/thin-layer-adoption-plan.md` commits to a machine-readable result for CI consumption.
-A5's wording says "human-readable divergence report"; satisfy that with a renderer over a schema'd
-artifact rather than by emitting prose as the primary output. Low cost, and it makes the report
-diffable, versionable, and consumable by the CI check the adoption plan describes.
-
-Contents, in this order:
-
-1. **Repeatability result first**, including run count and distinct-output count. If the engine is
-   not self-stable, the report says so and issues no differential verdict. Already enforced by the
-   `StableRepeatability` type; the report must surface it rather than bury it.
-2. **First divergent token index** — the primary verdict.
-3. **First logical point where the numeric margin crosses threshold** — localization.
-
-**Exit criteria (W1):** on a clean checkout, one command reproduces a known divergence and names the
-first divergent token and the first diverging logical point, emitting a schema-valid artifact.
-Gate A #9, plus the mechanism for #6.
+**W1 exit:** trusted clean-checkout replay mechanics, verified pins, accepted F-10 successor, and a
+schema-valid report whose verdict boundary is impossible to bypass.
 
 ---
 
-### W2 — Oracle metrics and the generator
+### W2 — metrics, deterministic generation, seeded faults, and localization (L)
 
-**Delivers:** Gate A acceptance **#5**, the seeded-fault half of **#6**, and — if §3 confirms it is
-open — **#1**.
+**Delivers:** items **1, 5, and 6**, plus the seeded-fault and negative-control evidence needed by
+the Gate A stop condition.
 
-#### W2.1 — SQNR, definition-compatible (S)
+#### W2.1 — descriptive localization metrics (S)
 
-Implement SQNR in `crates/oracles` with the same definition torchao uses (`compute_error` in
-`torchao/quantization/utils.py`): `20 * log10(||x|| / ||x - y||)`. Cite the source in the module
-documentation. Numbers that cannot be compared to numbers practitioners already quote are worth
-much less, and this costs nothing.
+Implement SQNR in `crates/oracles` using
+`20 * log10(||x|| / ||x - y||)`, with source attribution and boundary tests. Add margin-to-flip and
+top-k rank agreement as complementary localization signals.
 
-#### W2.2 — Threshold derivation, stated carefully (S)
+Before W1.P is accepted, these values are descriptive only. Aggregate SQNR must never suppress a
+token change or act as an undeclared threshold.
 
-Do not port torchao's threshold table. Its values are hand-tuned per configuration: `inf` where
-exactness is expected, 39-45 dB for int8 paths, **5.0 for MXFP4** with an inline comment reading
-"MXFP4 has lower precision so use lower threshold." That is a table of empirical settlements, not a
-specification; copying it imports someone else's calibration as if it were physics.
+#### W2.2 — fault and ground-truth schema (S-M)
 
-Derive from the repeatability probe instead. Two cases, and the distinction matters:
+Define canonical identities for:
 
-- **Self-stable context** (expected for a pinned CPU fixture): `SelfNoise` reports zero distinct
-  outputs. The noise floor is exactly zero, so *any* numeric difference is real and the threshold
-  question does not arise. SQNR is then purely a localization aid, not a verdict.
-- **Context that cannot be stabilized:** the measured self-noise distribution sets the floor below
-  which a cross-engine difference is not evidence. Note that today's `SelfNoise` records *distinct
-  output count*, not error magnitude. Extending it to carry a magnitude summary touches
-  normative-adjacent comparison semantics and needs its own decision record. Do not slip it in as
-  an implementation detail.
+- generator version and exact RNG algorithm/version;
+- seed and architecture/scenario choice sequence;
+- one of the five fault operators;
+- injected location and earliest expected observable;
+- clean negative-control counterpart;
+- expected stock/instrumented visibility;
+- campaign and corpus identity.
 
-#### W2.3 — Verdict selection, ordering, and covering SQNR's blind spot (S)
+Equivalent or non-triggered fault instances are classified explicitly and excluded from detection
+rate denominators with recorded reasons.
 
-**The oracle must first decide which verdict is legitimate**, per the exact-match boundary in §1:
+#### W2.3 — policy-bound campaign result types (S)
 
-- **Shared compute path** (same engine, same pinned context, differing only in build or in one
-  controlled axis): token exactness is the verdict. Any difference is real.
-- **Different implementations** (Candle vs llama.cpp, or any genuine kernel change): a
-  tolerance-based verdict. Demanding bit-exactness here is a category error, and torchao's own test
-  suite makes the same split for the same reason.
+Add schema/result types that can report:
 
-Encoding this as a type-level distinction rather than a runtime flag would fit the existing design,
-where `StableRepeatability` already makes an illegitimate comparison unrepresentable. A comparison
-that has not declared which regime it is in should not compile.
+- structural validity and adapter load outcomes;
+- repeatability and policy-gate outcomes;
+- per-fault detection and localization;
+- unresolved negative controls;
+- denominators and typed exclusions.
 
-Within either regime: token exactness or tolerance is the primary verdict; SQNR localizes *where*.
-A good aggregate SQNR must never suppress a token divergence: an L2 norm over a tensor is dominated
-by the bulk of well-approximated values and is structurally insensitive to one low-magnitude logit
-flipping an argmax. That is exactly why both checks are needed rather than either one.
+The types consume the accepted W1.P profile. They do not add a tolerance constructor, runtime
+override, or escape hatch.
 
-Naming that blind spot is not the same as covering it. Add a third, cheap localization signal that
-addresses it directly: **margin-to-flip** on the argmax (how close the top token was to being
-displaced), and/or **top-k rank agreement**. Both are a few dozen lines, both are meaningful where
-SQNR is blind, and top-k agreement is the axis vLLM already fell back to — so it is directly
-comparable to what the ecosystem does today.
+#### W2.4 — capped `crates/gen` v0 (L)
 
-#### W2.4 — `crates/gen` and seeded faults (L — the largest item in this plan)
+Implement validity-by-construction generation over a seeded choice sequence:
 
-Gate A #5 requires detection of seeded faults in RoPE position, masking, transposition, KV position
-advance, and tensor omission. That list is normative and this plan does not alter it. If §3
-confirms Gate A #1 is open, this workstream also owes 1,000 structurally valid generated fixtures.
+- dense Llama-like GQA/RMSNorm/RoPE/gated-MLP, fp32 CPU, greedy decode, no batching;
+- exact-pinned `rand_chacha` or `rand_pcg`;
+- fixed-width sampled integers, never `usize`;
+- deterministic model, tokenizer, weights, and scenario generation;
+- one fault per faulted fixture;
+- enough constrained variation to exercise RoPE position, masking, transposition, KV advance, and
+  tensor omission;
+- a choice sequence that a future reducer can shrink without generating invalid states.
 
-**Cap the first cut deliberately.** Gate A requires that seeded faults are detected — not a
-research-grade fuzzing engine. v0 of `crates/gen` is: validity-by-construction generation over a
-seeded choice sequence, sufficient coverage to hit the five named fault classes, one fault per
-fixture. Swarm testing (Groce et al., ISSTA'12) and NNSmith's two-stage saturation avoidance are
-genuinely good ideas and belong in W3's prior-art record as future directions. Building them now
-turns a Gate A prerequisite into a multi-month subsystem.
+Do not add swarm testing, NNSmith-style saturation avoidance, coverage-guided fuzzing, LibAFL, or a
+research mutator framework.
 
-Two design points that are *not* optional, because getting them wrong is expensive later:
+#### W2.5 — Gate A generation and seeded-fault campaigns (M)
 
-- **Validity by construction**, composing constrained strategies over a seeded choice sequence
-  rather than generate-and-reject. This also makes a future `crates/reduce` far simpler: a shrinker
-  over the choice sequence reuses the generator and every candidate is valid by construction.
-- **RNG choice is load-bearing.** Use `rand_chacha` or `rand_pcg`, **pinned to exact versions**.
-  Never `StdRng` or `SmallRng` — the Rand project guarantees them no cross-release stream
-  stability, and even the portable RNGs permit value-breaking changes across *minor* versions.
-  Never sample `usize`. A fixture corpus whose seeds stop reproducing after a routine dependency
-  bump is worthless.
+Run and record, without committing artifacts:
 
-**Detection-rate claims** must be stated the way the mutation-testing literature demands, because
-this number is the first thing a skeptical maintainer will attack: name the fault operator set and
-argue it resembles real historical engine bugs; filter equivalent mutants and say so; report
-per-fault-class rates rather than one aggregate, since catching gross divergence while missing
-subtle drift is a materially different product; version and seed the fault corpus so a third party
-can reproduce the rate.
+1. exactly 1,000 generated in-profile fixtures through schema and `FixtureBundle` structural
+   validation;
+2. clean same-engine repeatability before every differential judgment;
+3. each of the five fault classes against its clean counterpart;
+4. correct earliest-observable localization against W2.2 ground truth;
+5. a clean negative-control corpus with its unresolved alert rate;
+6. per-class detection/localization rates, equivalent-instance exclusions, corpus identity, exact
+   seeds, and commands.
 
-**Exit criteria (W2):** Gate A #5, full #6, item #1 if open, and the low-unresolved-negative-control
-half of the Gate A stop condition (`inferspec_final_flexible_plan.md:709-716`).
+Item 5 is not satisfied unless every named class is actually exercised and its rate is reported.
+Item 6 is not satisfied by W1's mechanism alone.
+
+**W2 exit:** item 1 passes 1,000/1,000 structural validation; items 5 and 6 have reproducible
+per-class evidence; the negative-control alert rate is low enough for the Gate A stop condition.
 
 ---
 
-### W3 — Prior-art record (S)
+### W3 — initial-adapter qualification and clean controls (M-L, externally blocked)
 
-**Delivers:** the answer to "why not just use X," the question that kills unfunded tools. Cheap;
-order-independent.
+**Delivers:** items **2 and 4**.
 
-Add `decisions/prior-art-numerics-tooling.md`:
+#### W3.0 — interpretation and identity decision
 
-| Prior art | What it is | Why it does not close this gap |
-|---|---|---|
-| torchao `quant_logger` | ~10KB, two files, PR #3987 by vkuzo, merged 2026-03-05 | Instrumentation, not comparison. Logs `max_abs`/`avg`/`std` per linear weight and activation. No reference-vs-candidate notion, no diffing, no thresholds, no pass/fail. Documented purpose is choosing which layers to quantize. Tests are CUDA-gated, so no CPU CI |
-| torchao `compute_error` | The SQNR helper | A metric, not a harness. Thresholds hand-tuned per config |
-| `torch.ao.ns` numeric suite | Per-module float-vs-quantized comparison | Prototype status, PyTorch model graphs only. Not cross-engine, not GGUF |
-| vLLM `check_logprobs_close` | The de facto comparison in vLLM model tests | Deliberately loosened to top-k overlap because strict token equality was unusable. Evidence of the gap, not a solution |
-| Ekka (arXiv:2606.04594) | Amazon Science, differential diagnosis of silent inference errors | Closest published prior art to the thesis. Research artifact; no released tool found. **Read in full before finalizing external positioning** |
-| lm-evaluation-harness in vLLM CI | Task-accuracy gates per backend | Answers "is the model still good," not "did this implementation change." Too expensive per PR; localizes nothing |
-| torchao `kernel_preference` tests | Bit-exact assertions for quantize/dequantize primitives within one pinned kernel; SQNR across kernels | The right boundary, and evidence the discipline is real. Establishes where exactness is legitimate |
-| torchao `test_load_and_run_checkpoint.py` | **Cross-release bit-exact harness.** `torch.equal` against an output saved by an older torchao version. PR #2792, maintained, runs in CI | **The closest prior art that exists, and it validates the premise.** Its limits are the product gap: H100-only, self-disables on a torch version bump pending manual checkpoint regeneration, baselines hand-produced and hosted off-repo, and the subject is a single `nn.Linear`, not a model |
+Complete the item-4 and D8 record in §3. No campaign starts with unnamed or ambiguously “clean”
+adapters.
 
-Record swarm testing, NNSmith, Tzer, and halfempty-style speculative reduction here as future
-directions, so that descoping them from W2.4 does not lose the reasoning.
+#### W3.1 — resolve the llama.cpp initial-adapter disposition
 
-State InferSpec's distinct claim in one sentence and no more: cross-engine, per-change, replayable,
-with the execution context pinned rather than tolerated.
+Complete §3's resumption path or ratify the typed, explained unavailable-adapter treatment permitted
+by item 2. This may run in parallel with W1/W2 research and local work. A governing D8 amendment is
+required only if llama.cpp is removed or replaced, not merely reported as unavailable.
+
+#### W3.2 — all-initial-adapter load campaign
+
+Use the exact W2 corpus identity. For each initial adapter:
+
+- report attempted, loaded, unsupported, incomplete, and failed counts;
+- report the load rate with an explicit numerator and denominator;
+- require at least 99%, or provide a typed, evidence-backed cause for every failure;
+- distinguish capability rejection, invalid fixture, source/build failure, timeout, malformed
+  protocol, and engine load error;
+- do not hide a paused adapter by removing it from the denominator.
+
+#### W3.3 — two-clean-reference negative-control campaign
+
+Run the exact pair approved in W3.0 through the accepted W1.P comparison profile:
+
+- same corpus and comparability identity;
+- same-engine repeatability first;
+- no seeded faults;
+- exact unresolved-divergence denominator and result;
+- zero unresolved divergences required by item 4.
+
+Any nonzero unresolved result returns to oracle/reference repair. It does not justify loosening the
+policy.
+
+**W3 exit:** item 2 has per-adapter evidence and item 4 has a named-pair zero-unresolved result.
 
 ---
 
-### W4 — llama.cpp demonstration (M)
+### W4 — path-preserving reducer and final replay (L)
 
-Depends on W0 (does the pause lift) and W1 (is there anything to demonstrate).
+**Delivers:** items **8 and 9**. This workstream is now inside Gate A.
 
-#### W4.1 — Primary target: issue #16942, fixed by PR #16956
+#### W4.0 — select the controlled Gate A reduction target (S, decision)
 
-"Garbled output with repack above a certain thread count" (opened 2025-11-02, closed 2025-11-04,
-fix commit `1f5accb8`).
+Choose a seeded-fault failure from W2 whose failure is visible in a separately identified
+uninstrumented execution mode. Instrumented observations may establish localization, but the
+failure must also survive the stock/ordinary observation path.
 
-- Model: **Llama 3.2 1B Instruct Q4_K_M**, a few hundred MB, freely available. File size varies by
-  quantizer repo (roughly 650-810 MB) — pin the exact file and hash in the fixture, do not quote a
-  size from memory.
-- Reproduction: pure CPU, one flag. `llama-cli -m <model> --seed 1234 -p "Tell a pun" -n 32
-  -no-cnv -t 26` garbles; `-t 25` is clean; `--no-repack` also fixes it.
-- Root cause: a race in the CPU REPACK matmul. At high thread counts chunk count was forced equal
-  to thread count, producing chunks small enough that NB_COLS alignment made adjacent chunks
-  overlap.
-- Why it is the right target: no git bisect, no GPU, no exotic ISA, no large model. A stranger
-  reproduces it on a laptop in under ten minutes. **And it is thread-count-dependent output
-  corruption — precisely the axis W1.1 pins.** The demonstration and the mechanism are one story.
-- It is also a **shared-compute-path comparison** (one binary, one flag differing), so token
-  exactness is the legitimate verdict here, per §1. The demonstration asserts the strong bar in the
-  one place the strong bar is defensible.
-- Caveat: the threshold is machine-dependent (26 threads on the reporter's EPYC). Sweep thread
-  counts to find the local threshold before building anything around it, and treat the number as
-  environment-specific.
+The record must state what “stock-build” means for this controlled fault. It must not describe an
+intentionally faulty reference or candidate build as an unmodified upstream engine. If the
+architect concludes that Gate A item 8 requires an unmodified-upstream natural defect, stop:
+obtaining that before Phase B conflicts with the current phase boundary and requires a governing
+clarification rather than a historical demonstration smuggled into Gate A.
 
-#### W4.2 — Secondary target: issue #14848, fixed by PR #14927
+#### W4.1 — `crates/reduce` v0
 
-"Embedding output differs significantly between b4712 and b4713" (closed 2025-07-30, fix commit
-`a118d802`). Root cause was PR #14217 ("ubatch: new splitting logic"), which made
-`llm_graph_input_cls::set_input` combine the CLS and RANK pooling cases when it should have combined
-CLS and LAST. Backend-agnostic pooling-index math, so it reproduces on CPU by dropping `-ngl`.
-Requires building two commits rather than flipping one flag. Keep as the build-to-build
-demonstration.
+Reduce the generator choice sequence and referenced fixture data through `crates/fixture`.
+An accepted candidate must:
 
-**Correction to an earlier assessment:** issue #24764 was attributed to the `rope_back` operator
-(PR #24725). It was not. The cause was PR #24724, which added an unguarded `kernel_concat_bf16`
-without a BF16 capability check; #24725 merely forced recompilation of the rope pipelines and
-exposed it. Fixed by PR #24747. It is a Metal shader-compilation defect on M3 Max, **not
-reproducible on CPU at all**, and unsuitable as a target. Do not cite it as one.
+1. remain structurally valid;
+2. preserve the same policy-authorized failure identity;
+3. reproduce in the approved uninstrumented/stock mode;
+4. preserve the relevant dispatch class, or stop at and record the path boundary;
+5. remain repeatable;
+6. be strictly smaller under a preregistered size tuple.
 
-#### W4.3 — Adoption approach
+Cache oracle results by canonical candidate identity. Require reconfirmation before accepting the
+final result. Speculative parallel reduction and general swarm/minifier research remain deferred.
 
-External, opt-in, manually run. Not a CI pull request, not on day one.
+#### W4.2 — reducer evidence
 
-llama.cpp's `.github/workflows/` contains roughly fifty files and **none of them diff model outputs,
-logits, perplexity, or embeddings against a baseline**. `bench.yml` was disabled in PR #9010 (merged
-2024-08-15, citing issue #7893) and has stayed disabled for nearly two years — and even when it ran
-it measured tokens per second, not fidelity. `hip-quality-check.yml` is a build sanity job despite
-its name. The project accepts narrow, path-triggered CI and removes anything flaky.
+Record:
 
-The ask must therefore be zero maintainer cost: ship a tool a contributor chooses to run. Each of
-#14848, #16942, and #24764 was caught by an end user, never by CI. The value proposition writes
-itself and requires nobody to adopt anything.
+- original and reduced canonical identities;
+- size tuple before and after;
+- exact failure and earliest-observable identity;
+- stock/instrumented and dispatch evidence;
+- oracle-call count, cache hits, and reconfirmation count;
+- the boundary where further shrinking changes validity, failure, or dispatch path.
+
+Generated reducer artifacts remain outside Git.
+
+#### W4.3 — item-9 clean-checkout replay
+
+From a recursive clean checkout:
+
+1. build the reviewed trusted adapter and InferSpec CLI;
+2. stage the exact exported reduced capsule by content identity;
+3. run one documented `inferspec replay <bundle>` command;
+4. reproduce the same failure, stock/dispatch identity, and earliest observable;
+5. emit the same schema-valid canonical result.
+
+“One command” refers to replay after the capsule is supplied; acquisition/export must be explicit
+and digest-verified. No ambient cache, untracked source, credentials, or machine-local path may be
+required.
+
+**W4 exit:** the reducer produces a strictly smaller path-preserving stock-confirmed reproducer,
+and a clean checkout replays that exact reducer output with one command. Only now may items 8 and 9
+be marked satisfied.
+
+---
+
+### R1 — prior-art record (S, nonblocking)
+
+Add `decisions/prior-art-numerics-tooling.md` before external positioning, recording:
+
+- TorchAO `quant_logger`, `compute_error`, `kernel_preference` tests, and the maintained
+  cross-release checkpoint harness;
+- PyTorch numeric suite/minifiers, vLLM `check_logprobs_close`, and evaluation harnesses;
+- Ekka, ddmin, C-Reduce, HDD/Perses, Shrinkray, halfempty, swarm testing, NNSmith, and Tzer;
+- what each covers, what it does not, and which ideas were deliberately deferred.
+
+This record does not block Gate A code and makes no product-value claim.
 
 ---
 
 ## 5. Sequencing
 
-```
-W0 UBSan retest @ b10107  ──────────────┐   (day one, parallel, may kill W4)
-                                        │
-W1.1a .cargo/config.toml ISA pin        │   (small, standalone, first)
-   │                                    │
-W1.0 containment decision (F-08)        │
-   │                                    │
-W1.1b pin set + build provenance        │
-   │                                    │
-   ├── W1.2 replay, extending fixture ──┤
-   │                                    │
-   └── W1.3 schema'd divergence report ─┼──> Gate A #9
-                                        │
-W2.1-2.3 SQNR + margin-to-flip ─────────┤
-                                        │
-W2.4 crates/gen + seeded faults ────────┼──> Gate A #5, #6, (#1 if open)
-                                        │
-                                        └──> W4 demonstration (#16942)
+The corrected critical path is:
 
-W3 prior-art record ....................... any time
+```text
+Completed:
+  scope audit ──> PAUSE recorded
+  W0 b10107 UBSan retest ──> still red
 
-[then] crates/reduce ...................... Gate A #8 — not in this plan
-[then] first queue review
+After architect accepts Revision 5:
+
+W1.0 F-08 trusted-scope decision
+  │
+  └──> W1.1a standalone ISA pin
+         │
+         └──> W1.1b verified provenance
+                │
+                └──> W1.2 replay mechanics
+                       │
+                       ├──> W1.P F-10 evidence + canonical successor
+                       │       │
+                       │       ├──> W1.3 policy-ordered report
+                       │       └──> W2.3 policy-bound result types
+                       │
+                       └──> W2.1 metrics + W2.2 fault/ground-truth schema
+                               │
+                               └──> W2.4 generator
+                                      │
+                                      └──> W2.5 items 1/5/6 campaigns
+
+In parallel after W1.0:
+  W3.0 item-4/D8 interpretation
+  W3.1 reviewed llama.cpp resumption ──┐
+                                      ├──> W3.2/W3.3 items 2/4 campaigns
+  W2.5 exact corpus identity ──────────┘
+
+After W1 + W2 + W3:
+  W4.0 controlled reduction-target decision
+    └──> W4.1 reducer
+           └──> W4.2 reducer evidence ──> item 8
+                  └──> W4.3 clean replay ──> item 9
+                         └──> Gate A review
 ```
+
+R1 may run at any time without displacing the critical path.
+
+No W1.3 or W2.2-W2.3 production verdict work precedes W1.P. No W3 campaign hides the llama.cpp
+pause. No W4 reduction starts before stable replay, seeded-fault ground truth, and clean controls.
 
 ---
 
-## 6. Deferred, with reasons
+## 6. Acceptance evidence required at handoff
+
+| Item | Minimum acceptable evidence |
+|---|---|
+| 1 | Corpus identity; exact generator/RNG versions and seeds; 1,000 attempted; 1,000 structurally valid |
+| 2 | Each initial adapter named; per-adapter numerator/denominator and rate; typed evidence for every failure |
+| 3 | F-06 golden/validator command and 3/3 result retained |
+| 4 | Architect-approved pair; corpus/profile identities; repeatability first; zero unresolved divergences with denominator |
+| 5 | All five fault classes executed; per-class attempted, non-equivalent, detected, missed, and rate |
+| 6 | Ground-truth earliest point and observed earliest point per fault; per-class correct-localization rate |
+| 7 | Opaque repeatability proof required at every production entry point; focused and compile-fail tests retained |
+| 8 | Original/reduced identities and sizes; same failure; stock confirmation; dispatch preservation; final reconfirmation |
+| 9 | Recursive clean-checkout transcript; exact capsule identity; one replay command; matching result identity |
+
+Gate A also requires the stop-condition evidence: reliable seeded-fault detection and a very low
+unresolved negative-control alert rate. “Very low” must be interpreted in the accepted comparison
+policy/campaign record before results are seen, not after.
+
+---
+
+## 7. Stop and pivot rules
+
+Stop rather than work around the evidence if:
+
+- W1.0 cannot keep Gate A within trusted proof scope and no stronger sandbox is approved;
+- W1.P cannot establish a reviewed near-tie/numerical policy without arbitrary post-hoc tuning;
+- required execution pins cannot be verified at replay time;
+- the generator cannot reach the five fault classes while keeping fixtures valid;
+- seeded-fault detection and negative-control quietness cannot both be achieved after one focused
+  repair cycle;
+- item 4's pair cannot be identified without changing the governing semantics;
+- llama.cpp cannot obtain a sanitizer-clean reviewed identity and its source-level pause is not
+  accepted as the typed, explained alternative in item 2;
+- reduction changes the failure or dispatch path before producing a smaller candidate;
+- item 8's stock-build interpretation requires Phase B evidence under the current phase order;
+- clean-checkout replay depends on ambient state or produces a different identity.
+
+Possible dispositions are the governing `CONTINUE`, `NARROW`, `PIVOT`, `PAUSE`, or `STOP`. A newer
+dependency, a green subset, or a persuasive historical anecdote is never a substitute for a gate.
+
+---
+
+## 8. Deferred until after Gate A
 
 | Deferred | Reason |
 |---|---|
-| `crates/reduce` (Gate A #8) | Needs a stable oracle (W1) and a generator (W2.4). Building it first means reducing against a noisy interestingness test, which produces confident nonsense. **Sequenced here, not delivered here** |
-| Swarm testing, NNSmith saturation avoidance | Good ideas, not Gate A requirements. Recorded in W3 as future directions |
-| Speculative parallel reduction (halfempty) | Belongs with `reduce`. Note for when that starts: caching verdicts by canonical candidate hash is close to mandatory when each oracle call runs two engines |
-| Batch-invariant kernels | Neither target engine has them. Not InferSpec's problem, and attempting it is a different project |
-| GPU paths | Every W4 target is CPU-reproducible. A GPU adds nondeterminism axes with no demonstration benefit |
-| Quantization support | Gate A precedes it (`inferspec_final_flexible_plan.md:1223`). The practitioner conversation is about quantization; the demonstration need not be |
-| Any public product claim | Product value remains `UNVALIDATED` per `decisions/product-validation-plan.md`. DV-01 is not started |
+| Historical llama.cpp demonstrations (#16942, #14848) | Phase B work. b10107 is also UBSan-red |
+| Five-to-ten historical-bug corpus | Gate B acceptance, not Gate A |
+| Swarm testing and NNSmith saturation avoidance | Useful future generator research; not required for the capped v0 |
+| Speculative parallel reduction | Optimize only after the serial reducer and stable predicate are evidenced |
+| GPU paths and quantization | Governing plan places them after Gate A |
+| Batch-invariant kernel implementation | Different project; InferSpec pins and tests the environment it controls |
+| Dashboard, hosted service, proxy, badges, certification | Unearned product surface |
+| Public product or maintainer-adoption claim | Product value remains `UNVALIDATED` |
+
+The two historical llama.cpp cases remain useful Phase B candidates because they are same-compute-
+path comparisons where exactness is defensible. They are not allowed to close Gate A.
 
 ---
 
-## 7. Risks
+## 9. Repository and validation discipline
 
-| Risk | Signal | Response |
-|---|---|---|
-| Scope premise is wrong (§3) | The Gate A 1-4, 7 audit finds open items | Revise this plan before starting, not during |
-| F-08 containment blocks W1.2 | Replay needs to run an engine the containment decision does not cover | W1.0 exists to catch this early. Prefer narrowing replay's trust scope over writing a sandbox decision under time pressure |
-| Pinning is insufficient and fixtures still flap | Repeatability probe reports nondeterministic in a pinned context | Information, not failure. It bounds the claim. Report the axis and narrow scope rather than loosening the oracle |
-| W2.4 expands without limit | Generator work exceeds its cap | The cap in W2.4 is the control. Swarm testing and saturation avoidance are already descoped; hold that line |
-| Reduction slippage (when `reduce` starts) | Reduced fixture still diverges, but for a different reason | Fold a dispatch fingerprint into the interestingness predicate, not just "outputs differ." Standard C-Reduce failure, well documented |
-| #16942 threshold does not reproduce locally | `-t 26` is clean on the test machine | Expected. Sweep thread counts; the mechanism is machine-dependent by nature |
-| UBSan issue persists at b10107 | W0 fails | The pause stands; the reviewed-pin option applies. Do not unpause on hope |
-| Over-reading one data point | Plan drifts toward quantization-specific work | This plan adds no scope. Items 5, 6, 9 were already committed |
+- Atomic, workstream-tagged commits; no co-author or agent references.
+- Never hand-edit `Cargo.lock`; regenerate it with Cargo.
+- Never commit generated fixtures, capsules, model weights, run artifacts, or engine outputs.
+- Never re-enable GitHub Actions merely to compensate for the owner's exhausted quota.
+- Do not push or open a pull request.
 
----
+Before any workstream is declared complete, run:
 
-## 8. Non-goals
+```sh
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features --locked
+RUSTDOCFLAGS='-D warnings' cargo doc --workspace --all-features --no-deps --locked
+cargo deny --locked check
+python3 -m unittest discover -s research/product-validation/tools -p 'test_dv01_*.py'
+python3 research/product-validation/tools/dv01_validator.py check-templates \
+  research/product-validation/templates
+python3 research/product-validation/tools/dv01_validator.py check-policy \
+  research/product-validation/policy/dv01-v0-draft.json
+```
 
-Does not start DV-01, does not authorize outreach beyond what is already drafted, does not open a
-llama.cpp pull request, does not add an engine, does not touch Phases B-E, does not deliver Gate A
-#8, and makes no public claim about product value.
-
----
-
-## 9. Open questions for the owner
-
-1. **Scope premise (§3).** Confirm Gate A items 1-4 and 7 against the repo before authorizing work.
-   Everything here depends on that answer.
-2. `plan.md` at the repository root, or `decisions/gate-a-completion-plan.md` following the existing
-   convention? Root placement risks confusion with `inferspec_final_flexible_plan.md`.
-3. Does extending `SelfNoise` to carry an error-magnitude summary (W2.2) require its own decision
-   record? It is adjacent to normative comparison semantics.
-4. Is `x86-64-v3` the right ISA baseline, or should the pin be a per-target table?
-5. **Would a hand-scoped minimization for the #16942 case only — not the general reducer — make the
-   demonstration materially more persuasive?** Showing localization precision beats showing replay
-   alone, and "we reproduce a bug that was already fixed" is a weak framing on its own. This is a
-   scope trade-off, so it is the owner's call rather than a unilateral addition.
+Run focused nested-adapter gates for every adapter touched. Final Gate A evidence must also include a
+recursive clean-checkout replay, not only the working tree.
 
 ---
 
 ## 10. Revision history
 
-**Revision 4 (2026-07-25)** — **correction.** Revision 3 claimed, on a targeted negative search,
-that torchao had no cross-release regression harness. That was wrong.
-`test/integration/test_load_and_run_checkpoint.py` asserts `torch.equal` against outputs saved by
-older torchao versions, runs in CI, and has been maintained since PR #2792 (2025-08-20). §1 now
-records the harness and what its four skip-guards reveal about the cost of maintaining one:
-H100-only, self-disabling on torch version bumps pending manual checkpoint regeneration, hand-built
-baselines hosted off-repo, and a single-`nn.Linear` subject. The finding strengthens the plan's
-premise rather than weakening it — a serious project reached the same conclusion about where
-bit-exactness belongs — and it relocates the gap from "nobody does this" to "doing it is expensive
-enough that coverage lapses." Prior-art table updated. **Lesson recorded: a negative finding from
-one search pass is not a fact.**
+**Revision 5 (2026-07-26)** — scope and sequencing correction after the blocking repository audit
+and W0 retest. Replaces the false “items 5, 6, and 9 remain” premise with the evidenced open set
+1, 2, 4, 5, 6, 8, and 9. Brings `crates/reduce`/item 8 into Gate A before item 9. Preserves items 3
+and 7 as existing focused evidence. Adds explicit F-08, F-10, item-4 interpretation, and llama.cpp
+resumption decisions; prevents W1/W2 verdict work from bypassing F-10; makes adapter campaigns
+executable; moves historical demonstrations to Phase B; and records b10107's reproduced UBSan
+failure. Corrects the header revision and orders W1.0 before W1.1a.
 
-**Revision 3 (2026-07-25)** — after reviewing torchao's
-`kernel_preference` tests. Changes: added §1's exact-match boundary, which is now a design constraint —
-token exactness is legitimate only where two runs share a compute path, and cross-engine comparison
-is the different-kernel case where a tolerance verdict is the honest one. This corrects an earlier
-framing that treated token exactness as universally the strong bar. Rewrote W2.3 so the oracle
-first selects which verdict regime applies, and proposed encoding that at type level. Noted that
-both W4 targets are same-engine comparisons, which is why the strong bar is defensible there. Added
-torchao's `kernel_preference` tests to the prior-art record, including the targeted negative
-finding that no cross-release or golden-file regression harness exists in that repo.
+**Revision 4 (2026-07-25)** — corrected the claim that TorchAO had no cross-release regression
+harness. Recorded `test/integration/test_load_and_run_checkpoint.py`, its exact-output assertion,
+maintenance history, and coverage/skip limitations.
 
-**Revision 2 (2026-07-25)** — after two audit passes. Changes: completed the §2 inventory, which
-had omitted `crates/fixture`, `crates/schema`, `crates/reference`, and the adapter tree; added §3
-questioning the scope premise, since Gate A #1 looks open; corrected the scope line to items 5, 6,
-9 (item 8 is sequenced, not delivered); attributed the first-divergence ladder to A4 rather than
-A5; narrowed W1's claim from "delivers #6" to "delivers the mechanism for #6"; promoted the UBSan
-retest to a day-one parallel workstream (W0); added W1.0 for the F-08 containment dependency; made
-W1.2 extend `crates/fixture` instead of designing a new bundle format, and reference weights by
-hash; made W1.3 a schema'd artifact with a derived human rendering; added margin-to-flip and top-k
-rank agreement to cover the SQNR blind spot the plan had named but not addressed; capped W2.4 and
-descoped swarm testing and NNSmith saturation avoidance to W3; split W1.1 into the small config pin
-and the genuinely larger build-provenance verification; added effort sizes; removed a
-mischaracterized llama.cpp precedent (#21126 was stale-bot-closed, not maintainer-rejected, and was
-about tool sandboxing, not testing); corrected a workflow file count and an SGLang issue status;
-replaced a specific model file size with an instruction to pin the exact file and hash.
+**Revision 3 (2026-07-25)** — added the exact-match boundary after TorchAO
+`kernel_preference` research: exactness within one compute path, reviewed tolerance across genuinely
+different implementations.
+
+**Revision 2 (2026-07-25)** — incorporated two audits: completed the repository inventory,
+identified the unverified scope premise, added W0 and F-08 containment work, reused
+`crates/fixture`, split ISA pinning from provenance verification, required canonical JSON, capped
+the generator, and corrected several factual claims.
+
+**Revision 1 (2026-07-25)** — initial research-derived execution draft.
