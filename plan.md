@@ -1,11 +1,12 @@
 # InferSpec execution plan — Gate A completion
 
-- **Status:** Revision 7 accepted for execution. W1.0 is complete; this acceptance authorizes
-  W1.1a only, including its narrowly amended Candle Apple AArch64 build evidence. Every later
-  workstream remains gated by §3 and §5. It authorizes no product claim.
+- **Status:** Revision 8 accepted for execution. W1.0 and W1.1a are complete; this acceptance
+  authorizes W1.1b's typed provenance-contract and local build-attestation work only. Every later
+  workstream, including W1.2 launch/replay mechanics, remains gated by §3 and §5. It authorizes no
+  product claim or trusted replay.
 - **Approval date:** 2026-07-26
 - **Evidence snapshot:** 2026-07-26
-- **Revision:** 7 — latest execution plan. See §10.
+- **Revision:** 8 — latest execution plan. See §10.
 - **Owner:** InferSpec architect
 - **Governing source:** [`inferspec_final_flexible_plan.md`](inferspec_final_flexible_plan.md).
   That document remains normative. If this plan conflicts with it, the governing plan wins.
@@ -16,14 +17,16 @@
   [`decisions/f08-runner-containment.md`](decisions/f08-runner-containment.md),
   [`decisions/f08-trusted-replay-scope.md`](decisions/f08-trusted-replay-scope.md),
   [`decisions/candle-stock-spike-aarch64-fp16-amendment.md`](decisions/candle-stock-spike-aarch64-fp16-amendment.md),
+  [`decisions/w1-1b-verified-execution-provenance.md`](decisions/w1-1b-verified-execution-provenance.md),
   and
   [`decisions/f10-scientific-controls.md`](decisions/f10-scientific-controls.md).
 - **Corrected scope:** complete Gate A items **1, 2, 4, 5, 6, 8, and 9**. Preserve items **3 and
   7** with regression evidence. Item 8 is part of Gate A and must precede item 9.
 
-This revision changes no mathematical semantics, Gate A criterion, accepted comparison policy,
-security policy, or phase ordering. Where new semantics are required, it schedules an explicit
-architect-reviewed successor decision before production code.
+This revision implements the accepted W1.1b companion's provenance/admission boundary. It changes
+no mathematical semantics, Gate A criterion, accepted comparison policy, security isolation claim,
+or phase ordering. Where new semantics are required, it schedules an explicit architect-reviewed
+successor decision before production code.
 
 ---
 
@@ -121,8 +124,8 @@ evidence or DV-01 product validation.
 
 ## 3. Blocking decisions
 
-Revision 7 makes the accepted, request-scoped Candle AArch64 build exception explicit instead of
-silently weakening W1.1a's generic default or the accepted Candle record.
+Revision 8 accepts a typed provenance and local build-attestation boundary without mistaking the
+immutable fixture's canonical provenance file for authority to run a future local executable.
 
 ### W1.0 — F-08 trusted replay scope (S, decision only; complete)
 
@@ -148,7 +151,29 @@ qualifies only the prior Candle “no target flags” and Revision 6 universal n
 statements. It authorizes a launcher-owned `+fp16` only for the fixed, explicit-target, locked
 Candle request when both host and target are `aarch64-apple-darwin`, the exact checked-in Candle
 lockfile bytes match, and the local Apple FP16 capability probe is positive. Root and every other
-context remain exactly generic and feature-free. W1.1b remains separately gated.
+context remain exactly generic and feature-free. W1.1b is separately governed by the accepted
+companion below.
+
+### W1.1b — verified execution provenance (accepted, W1.1b only)
+
+The accepted scoped companion
+[`w1-1b-verified-execution-provenance.md`](decisions/w1-1b-verified-execution-provenance.md)
+authorizes only the strict execution-requirements schema, existing-fixture provenance access,
+source-controlled reviewed-profile registry, canonical local build-attestation types, and focused
+build/contract evidence. It resolves the immutable-fixture boundary: fixture provenance contains
+predeclared requirements and a bounded profile identifier; machine-local executable/native/loader
+closure attestation remains outside the fixture and capsule.
+
+Every required pin is recorded, pin-specifically not applicable, or unavailable; unavailable never
+matches unavailable and is a typed no-verdict. Current affinity is the required recorded policy
+`not_pinned`, never a fixed-core claim. FMA/fast-math and any unverifiable closure component remain required
+unavailable, preventing real trusted admission until a later auditable proof. The only initial
+candidates are the real reference adapter and local Apple AArch64 Candle; llama.cpp remains
+unsupported while `PAUSE` persists.
+
+W1.1b must not alter `Runner`, `AdapterProgram`, or `RunFailure`; it must not add a replay CLI,
+capsule transport, pre-spawn launcher, user-supplied executable selection, comparison verdict, tolerance,
+or W1.2 claim. W1.2 alone may later implement no-follow verified-private-copy launch binding.
 
 ### W1.P — F-10 comparison-policy successor (S-M, evidence then decision)
 
@@ -285,23 +310,38 @@ exactness, or whole-binary determinism. Those remain W1.1b or later.
 
 #### W1.1b — verified execution context and build provenance (M)
 
-W1.1a's transient witness is not provenance or replay eligibility. Extend the existing
-identity/provenance seams with required versus advisory fields, binding the selected verified fields
-only after the broader W1.1b controls are accepted.
+W1.1a's transient witness is not provenance or replay eligibility. Implement the accepted
+companion's three-plane contract without a second fixture format:
 
-Required pins include, where applicable:
+1. `crates/schema` owns strict canonical execution requirements with closed required,
+   pin-specific-not-applicable, unavailable, and advisory states. Missing/null/unknown fields fail
+   closed; unavailable never matches unavailable.
+2. `crates/fixture` continues to own `provenance.canonical.json`, whose immutable bytes contain
+   generator identity, predeclared required contract, and bounded reviewed-profile identifier only.
+   It must reject executable payload/digest, path, command, URL, credential, and ambient
+   environment data. Structural bundle opening remains distinct from admission.
+3. A source-controlled reviewed-profile registry and canonical local build attestation bind a
+   fresh controlled local source/recipe/compiler/build/executable/native/runtime/loader closure to
+   that fixture contract. The attestation is launcher-owned local trust data, not fixture/capsule
+   content, and uses opaque identities/digests instead of paths or commands.
 
-- batch and ubatch shape/size;
-- prefill/decode thread counts and CPU affinity;
-- build ISA baseline and runtime-dispatch policy;
-- FMA contraction and fast-math policy;
-- attention/flash-attention path;
-- sampling seed and greedy-decoding configuration;
-- compiler, source, build flags, backend options, binary identity, and dispatch signature.
+The required contract covers batch/ubatch, prefill/decode threads and affinity, requested/effective
+Rust ISA, native/C++ ISA and runtime dispatch, FMA/fast-math, attention path, greedy/seed,
+compiler/source/flags/backend/binary/closure, and dispatch identity. Root is supporting build
+evidence only. Reference and Apple Candle are initial candidates; Candle re-establishes its W1.1a
+generic/`+fp16` target and generic host-support policy in a fresh controlled build. llama.cpp is
+typed unsupported while paused.
 
-Adapter builds emit provenance into `crates/fixture`'s existing
-`provenance.canonical.json`. Replay verifies required fields and refuses a verdict on mismatch.
-Advisory fields are visibly labeled and never imply reconstitution.
+Return typed no-verdicts for malformed/unsupported provenance, required-field unavailable or
+mismatch, build-attestation unavailable or mismatch, closure missing/changed/symlinked/
+unverifiable, unsupported profile, capability unavailable, and unavailable future launch binding.
+Do not change F-09 identity semantics: W1.1b may supply verified aggregate environment/dispatch
+digests to its existing seam, but a new identity schema needs a successor decision.
+
+W1.1b does not add W1.2's replay CLI, capsule transport, no-follow private-copy launch binding,
+or execution of any selected program. It does not issue a verdict or weaken repeatability, the
+exact-match boundary, or F-10's terminal unavailable policy. Required unavailable FMA/fast-math or
+closure fields therefore make current trusted admission unavailable rather than advisory.
 
 #### W1.2 — trusted `inferspec replay <bundle>` mechanism (M)
 
@@ -554,15 +594,15 @@ Completed:
   scope audit ──> PAUSE recorded
   W0 b10107 UBSan retest ──> still red
 
-After delegated architect acceptance of Revision 7:
+After delegated architect acceptance of Revision 8:
 
 W1.0 F-08 trusted-scope decision (complete)
   │
-  └──> W1.1a generic baseline + Candle Apple `+fp16` argv witness
+  └──> W1.1a generic baseline + Candle Apple `+fp16` argv witness (complete)
          │
-         └──> W1.1b verified provenance
+         └──> W1.1b typed provenance + local build attestation
                 │
-                └──> W1.2 replay mechanics
+                └──> W1.2 replay/private-copy launch mechanics
                        │
                        ├──> W1.P F-10 evidence + canonical successor
                        │       │
@@ -687,9 +727,23 @@ generic-only Candle failure control, Apple FP16-capability check, pre-Cargo host
 tests, and hostile Cargo-configuration/effective-argv witness tests for both policy branches.
 Record transient reports outside Git. A green direct Cargo build is not a substitute.
 
+For W1.1b specifically, retain fresh controlled-build attestations outside Git; test strict
+canonical requirements, every required-state/mismatch case, advisory non-authority, source/build/
+closure tamper, and the retained W1.1a Candle controls. A structurally valid bundle, matching
+digest, or unavailable required field is not trusted admission.
+
 ---
 
 ## 10. Revision history
+
+**Revision 8 (2026-07-26)** — accepts the scoped F-08 companion
+`w1-1b-verified-execution-provenance.md` after independent fixture/schema and runtime/closure
+audits. It authorizes W1.1b's one-bundle execution-requirements contract, source-controlled
+profile registry, and external local build attestation only. It resolves the immutable-fixture
+boundary by keeping machine-local executable/native/loader closure facts out of fixtures and
+capsules. Required unavailable FMA/fast-math and closure fields fail closed; affinity is recorded
+as `not_pinned`, not a fixed-core claim. It leaves Runner, launch binding, replay CLI, capsule
+transport, F-10, and all verdict work to later gated workstreams.
 
 **Revision 7 (2026-07-26)** — accepts the scoped amendment to A3 Candle stock proof spike after
 Revision 6's actual generic-only evidence attempt: 131 root compiler invocations passed under the
