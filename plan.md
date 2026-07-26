@@ -1,10 +1,11 @@
 # InferSpec execution plan — Gate A completion
 
-- **Status:** Revision 6 accepted for execution. W1.0 is complete; this acceptance authorizes
-  W1.1a only. Every later workstream remains gated by §3 and §5. It authorizes no product claim.
+- **Status:** Revision 7 accepted for execution. W1.0 is complete; this acceptance authorizes
+  W1.1a only, including its narrowly amended Candle Apple AArch64 build evidence. Every later
+  workstream remains gated by §3 and §5. It authorizes no product claim.
 - **Approval date:** 2026-07-26
 - **Evidence snapshot:** 2026-07-26
-- **Revision:** 6 — latest execution plan. See §10.
+- **Revision:** 7 — latest execution plan. See §10.
 - **Owner:** InferSpec architect
 - **Governing source:** [`inferspec_final_flexible_plan.md`](inferspec_final_flexible_plan.md).
   That document remains normative. If this plan conflicts with it, the governing plan wins.
@@ -13,7 +14,9 @@
   [`decisions/gate-a-scope-premise-audit-addendum.md`](decisions/gate-a-scope-premise-audit-addendum.md),
   [`decisions/llama-cpp-b10107-ubsan-retest.md`](decisions/llama-cpp-b10107-ubsan-retest.md),
   [`decisions/f08-runner-containment.md`](decisions/f08-runner-containment.md),
-  [`decisions/f08-trusted-replay-scope.md`](decisions/f08-trusted-replay-scope.md), and
+  [`decisions/f08-trusted-replay-scope.md`](decisions/f08-trusted-replay-scope.md),
+  [`decisions/candle-stock-spike-aarch64-fp16-amendment.md`](decisions/candle-stock-spike-aarch64-fp16-amendment.md),
+  and
   [`decisions/f10-scientific-controls.md`](decisions/f10-scientific-controls.md).
 - **Corrected scope:** complete Gate A items **1, 2, 4, 5, 6, 8, and 9**. Preserve items **3 and
   7** with regression evidence. Item 8 is part of Gate A and must precede item 9.
@@ -118,8 +121,8 @@ evidence or DV-01 product validation.
 
 ## 3. Blocking decisions
 
-Revision 6 makes the remaining decisions and the narrow W1.1a evidence boundary explicit instead
-of hiding them in implementation.
+Revision 7 makes the accepted, request-scoped Candle AArch64 build exception explicit instead of
+silently weakening W1.1a's generic default or the accepted Candle record.
 
 ### W1.0 — F-08 trusted replay scope (S, decision only; complete)
 
@@ -136,6 +139,16 @@ The recommended disposition is this narrow trusted scope, not a rushed general-p
 If Gate A truly requires arbitrary third-party executables or artifacts, stop and write the
 stronger-sandbox decision anticipated by F-08. The accepted scoped companion is
 `decisions/f08-trusted-replay-scope.md`.
+
+### W1.1a — Candle AArch64 FP16 build amendment (accepted)
+
+The accepted scoped amendment
+[`candle-stock-spike-aarch64-fp16-amendment.md`](decisions/candle-stock-spike-aarch64-fp16-amendment.md)
+qualifies only the prior Candle “no target flags” and Revision 6 universal no-`target-feature`
+statements. It authorizes a launcher-owned `+fp16` only for the fixed, explicit-target, locked
+Candle request when both host and target are `aarch64-apple-darwin`, the exact checked-in Candle
+lockfile bytes match, and the local Apple FP16 capability probe is positive. Root and every other
+context remain exactly generic and feature-free. W1.1b remains separately gated.
 
 ### W1.P — F-10 comparison-policy successor (S-M, evidence then decision)
 
@@ -216,41 +229,59 @@ Cargo configuration alone is not an enforcement boundary. On the pinned toolchai
 `build.rustflags = ["-C", "target-cpu=generic"]` configuration. This follows Cargo's documented
 extra-flag precedence and is the reason a config-only W1.1a was rejected.
 
+Revision 6's first generic-only evidence attempt also disproved a second premise: the fresh locked
+root request passed with 131 accepted generic compilation invocations, while the fresh locked
+Candle request reached 175 accepted generic invocations and then hit 11 `gemm-f16` AArch64 inline
+assembly diagnostics requiring `fullfp16`. The amendment in §3 therefore authorizes the following
+sole exception; it does not make the generic default portable Candle evidence.
+
 Land one standalone W1.1a commit containing all of the following and nothing from W1.1b:
 
 - `.cargo/config.toml` sets the explicit default Rust baseline
-  `-C target-cpu=generic`; it contains no `target-cpu=native`. A per-target exception requires
-  focused evidence and an explicit plan revision.
+  `-C target-cpu=generic`; it contains no `target-cpu=native`. Root and all non-exception contexts
+  must retain exactly this one target CPU and no target-feature control.
 - A source-controlled, pre-Cargo **evidence launcher** runs fixed, `--locked` root-workspace and
-  `adapters/candle` evidence build/test requests. It must be runnable before any Cargo-built helper
-  and accept no arbitrary Cargo arguments, `--config`, or `cargo rustc --` passthrough.
+  Candle evidence test requests. The Candle request must include exactly
+  `--target aarch64-apple-darwin`. It must be runnable before any Cargo-built helper and accept no
+  arbitrary Cargo arguments, `--config`, or `cargo rustc --` passthrough.
 - Before it starts Cargo, the launcher fails closed on caller-supplied Rust flag, compiler, or
   compiler-wrapper overrides: `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`,
   `CARGO_BUILD_RUSTFLAGS`, every `CARGO_TARGET_*_RUSTFLAGS`, `RUSTC`,
   `CARGO_BUILD_RUSTC`, `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`,
-  `CARGO_BUILD_RUSTC_WRAPPER`, and `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER`. It must then launch
-  Cargo with its own controlled compiler/wrapper settings. This admission check is deliberately
-  stricter than an allowlist of seemingly harmless caller flags.
-- A launcher-controlled effective-`rustc`-argv witness records every compiler invocation and
-  rejects a compilation invocation unless it has exactly one
-  `-C target-cpu=generic`, no other `target-cpu` setting, and no `target-feature` control. The
-  evidence records the fixed build request, compiler version query, and observed compiler argv so
-  W1.1b can later bind the relevant fields to provenance. Cargo compiler-probe queries are recorded
-  but are not compilation invocations for this predicate.
+  `CARGO_BUILD_RUSTC_WRAPPER`, `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER`, and
+  `CARGO_BUILD_TARGET`. It must then launch Cargo with its own controlled target,
+  compiler/wrapper settings. This admission check is deliberately stricter than an allowlist of
+  seemingly harmless caller flags.
+- The launcher may add `-C target-feature=+fp16` only to its fixed Candle request, only when both
+  effective target and local host are `aarch64-apple-darwin`, the exact
+  `adapters/candle/Cargo.lock` bytes accepted by the amendment match, and
+  `hw.optional.arm.FEAT_FP16=1` is recorded. It must otherwise issue no Candle ISA evidence rather
+  than fall back, broaden a CPU, enable another feature, or skip the request.
+- A launcher-controlled effective-`rustc`-argv witness records every compiler invocation. Root and
+  non-exception compilations require exactly one `target-cpu=generic` and no target feature. The
+  admitted Candle Apple target compilation requires exactly one `target-cpu=generic` and exactly
+  one `target-feature=+fp16`. Its host-support compilations, which Cargo builds without target
+  rustflags for an explicit `--target`, must receive and witness launcher-owned generic/no-feature
+  effective argv. All other, absent, duplicate, or response-file controls fail closed. Cargo
+  compiler-probe queries are recorded but are not compilation invocations for this predicate. The
+  evidence records raw and effective compiler argv, fixed build request, exact policy branch,
+  lockfile-byte digest, compiler/host and target queries, and hardware-capability result so W1.1b
+  can later bind the relevant fields to provenance.
 - Positive root and Candle evidence builds retain the existing in-scope build and repeatability
-  regression checks, without changing comparison regimes or verdict semantics. Hostile tests prove
-  pre-Cargo rejection of each named concrete environment channel. For the
-  `CARGO_TARGET_*_RUSTFLAGS` family, a table-driven matcher test covers the full name pattern
-  (including a valid current-target spelling and a non-match) and one hostile end-to-end
-  representative proves rejection before Cargo. A strengthening value introduced through Cargo
-  configuration must be rejected by the effective-argv witness. The launcher has no bypass: a
-  direct `cargo` invocation is a developer build, not W1.1a evidence and cannot support a later
-  provenance, replay, or determinism claim.
+  regression checks, without changing comparison regimes or verdict semantics. Candle's run must
+  include the existing three fresh same-engine subprocesses and stable repeatability. Hostile tests
+  retain pre-Cargo rejection of each named environment channel. For the
+  `CARGO_TARGET_*_RUSTFLAGS` family, a table-driven matcher covers the full name pattern,
+  including a valid current-target spelling and a non-match, and one hostile end-to-end
+  representative proves rejection before Cargo. Native, host, extra-feature, missing-feature,
+  duplicate-feature, wrong-request, wrong-target, and `CARGO_BUILD_TARGET` controls must reach the
+  appropriate admission or witness failure. Root Apple evidence must remain generic and
+  feature-free.
 
 The evidence report is transient and must not be committed. W1.1a does not establish toolchain or
 binary provenance, hermetic caches/sources/network, linker or native-code closure, C/C++ ISA,
-runtime dispatch, FMA/fast-math policy, replay admission, or whole-binary determinism. Those
-remain W1.1b or later.
+runtime dispatch, FMA/fast-math policy, model or KV dtype, replay admission, cross-engine
+exactness, or whole-binary determinism. Those remain W1.1b or later.
 
 #### W1.1b — verified execution context and build provenance (M)
 
@@ -523,11 +554,11 @@ Completed:
   scope audit ──> PAUSE recorded
   W0 b10107 UBSan retest ──> still red
 
-After delegated architect acceptance of Revision 6:
+After delegated architect acceptance of Revision 7:
 
 W1.0 F-08 trusted-scope decision (complete)
   │
-  └──> W1.1a evidence-only ISA baseline + argv witness
+  └──> W1.1a generic baseline + Candle Apple `+fp16` argv witness
          │
          └──> W1.1b verified provenance
                 │
@@ -652,12 +683,24 @@ Run focused nested-adapter gates for every adapter touched. Final Gate A evidenc
 recursive clean-checkout replay, not only the working tree.
 
 For W1.1a specifically, also run the launcher's root and Candle positive evidence builds, its
-pre-Cargo hostile-environment tests, and its hostile Cargo-configuration/effective-argv witness
-test. Record their transient reports outside Git. A green direct Cargo build is not a substitute.
+generic-only Candle failure control, Apple FP16-capability check, pre-Cargo hostile-environment
+tests, and hostile Cargo-configuration/effective-argv witness tests for both policy branches.
+Record transient reports outside Git. A green direct Cargo build is not a substitute.
 
 ---
 
 ## 10. Revision history
+
+**Revision 7 (2026-07-26)** — accepts the scoped amendment to A3 Candle stock proof spike after
+Revision 6's actual generic-only evidence attempt: 131 root compiler invocations passed under the
+generic baseline; 175 Candle invocations also passed the witness, but `gemm-f16` emitted 11
+AArch64 diagnostics requiring `fullfp16`. Retains generic/no-feature as the default and authorizes
+only the fixed, locked Candle `aarch64-apple-darwin` evidence request to use launcher-owned Rust
+`+fp16`, after exact lockfile-byte and hardware-capability checks. Requires request/target-aware argv
+evidence, full Candle repeatability, and retained hostile controls. It adds no native, C/C++,
+linker, runtime-dispatch, FMA, provenance, replay, portability, or cross-engine-exactness claim.
+Accepted under the user's delegated architect authority on 2026-07-26, authorizing the amended
+W1.1a only.
 
 **Revision 6 (2026-07-26)** — corrects W1.1a after the pinned Cargo 1.94.0 hostile-override
 experiment disproved the config-only enforcement premise: both `RUSTFLAGS` and
