@@ -8,6 +8,9 @@ The governing plan is [inferspec_final_flexible_plan.md](inferspec_final_flexibl
 versioned specification boundary lives under `spec/`, while implementation crates remain isolated
 behind narrow interfaces in this workspace.
 
+The current execution plan is [plan.md](plan.md), which sequences work inside the governing plan
+and changes no normative semantics.
+
 ## Prerequisites
 
 - `rustup`; the repository pins the exact Rust toolchain and required components.
