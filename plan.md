@@ -1,7 +1,8 @@
 # InferSpec execution plan — Gate A completion
 
-- **Status:** Revision 5 draft for architect review. The audit `PAUSE` remains in force until this
-  revision is accepted; this document alone authorizes no implementation or product claim.
+- **Status:** Revision 5 accepted for execution. This acceptance authorizes W1.0 only; every later
+  workstream remains gated by §3 and §5. It authorizes no product claim.
+- **Approval date:** 2026-07-26
 - **Evidence snapshot:** 2026-07-26
 - **Revision:** 5 — latest execution plan. See §10.
 - **Owner:** InferSpec architect
@@ -626,7 +627,8 @@ and W0 retest. Replaces the false “items 5, 6, and 9 remain” premise with th
 and 7 as existing focused evidence. Adds explicit F-08, F-10, item-4 interpretation, and llama.cpp
 resumption decisions; prevents W1/W2 verdict work from bypassing F-10; makes adapter campaigns
 executable; moves historical demonstrations to Phase B; and records b10107's reproduced UBSan
-failure. Corrects the header revision and orders W1.0 before W1.1a.
+failure. Corrects the header revision and orders W1.0 before W1.1a. Accepted by the architect on
+2026-07-26, authorizing W1.0 as the next work item.
 
 **Revision 4 (2026-07-25)** — corrected the claim that TorchAO had no cross-release regression
 harness. Recorded `test/integration/test_load_and_run_checkpoint.py`, its exact-output assertion,
