@@ -1,10 +1,10 @@
 # InferSpec execution plan — Gate A completion
 
-- **Status:** Revision 5 accepted for execution. This acceptance authorizes W1.0 only; every later
-  workstream remains gated by §3 and §5. It authorizes no product claim.
+- **Status:** Revision 6 accepted for execution. W1.0 is complete; this acceptance authorizes
+  W1.1a only. Every later workstream remains gated by §3 and §5. It authorizes no product claim.
 - **Approval date:** 2026-07-26
 - **Evidence snapshot:** 2026-07-26
-- **Revision:** 5 — latest execution plan. See §10.
+- **Revision:** 6 — latest execution plan. See §10.
 - **Owner:** InferSpec architect
 - **Governing source:** [`inferspec_final_flexible_plan.md`](inferspec_final_flexible_plan.md).
   That document remains normative. If this plan conflicts with it, the governing plan wins.
@@ -12,7 +12,8 @@
   [`decisions/gate-a-scope-premise-audit.md`](decisions/gate-a-scope-premise-audit.md),
   [`decisions/gate-a-scope-premise-audit-addendum.md`](decisions/gate-a-scope-premise-audit-addendum.md),
   [`decisions/llama-cpp-b10107-ubsan-retest.md`](decisions/llama-cpp-b10107-ubsan-retest.md),
-  [`decisions/f08-runner-containment.md`](decisions/f08-runner-containment.md), and
+  [`decisions/f08-runner-containment.md`](decisions/f08-runner-containment.md),
+  [`decisions/f08-trusted-replay-scope.md`](decisions/f08-trusted-replay-scope.md), and
   [`decisions/f10-scientific-controls.md`](decisions/f10-scientific-controls.md).
 - **Corrected scope:** complete Gate A items **1, 2, 4, 5, 6, 8, and 9**. Preserve items **3 and
   7** with regression evidence. Item 8 is part of Gate A and must precede item 9.
@@ -117,9 +118,10 @@ evidence or DV-01 product validation.
 
 ## 3. Blocking decisions
 
-Revision 5 makes the missing decisions explicit instead of hiding them in implementation.
+Revision 6 makes the remaining decisions and the narrow W1.1a evidence boundary explicit instead
+of hiding them in implementation.
 
-### W1.0 — F-08 trusted replay scope (S, decision only)
+### W1.0 — F-08 trusted replay scope (S, decision only; complete)
 
 Write a successor or scoped companion record before replay code:
 
@@ -132,7 +134,8 @@ Write a successor or scoped companion record before replay code:
 
 The recommended disposition is this narrow trusted scope, not a rushed general-purpose sandbox.
 If Gate A truly requires arbitrary third-party executables or artifacts, stop and write the
-stronger-sandbox decision anticipated by F-08.
+stronger-sandbox decision anticipated by F-08. The accepted scoped companion is
+`decisions/f08-trusted-replay-scope.md`.
 
 ### W1.P — F-10 comparison-policy successor (S-M, evidence then decision)
 
@@ -205,24 +208,55 @@ Sizes are coarse: **S** = days, **M** = one to three weeks, **L** = more than a 
 
 Complete the F-08 scoped decision in §3 before replay execution.
 
-#### W1.1a — standalone Rust ISA pin (S)
+#### W1.1a — evidence-only Rust ISA baseline and witness (S)
 
-Add `.cargo/config.toml` with an explicit portable CPU baseline and no `target-cpu=native`. The
-default candidate is `target-cpu=generic`; any per-target exception needs focused evidence and must
-remain explicit. Land this as a standalone commit.
+Cargo configuration alone is not an enforcement boundary. On the pinned toolchain, Cargo 1.94.0
+(`85eff7c80`, 2026-01-15) compiled with `-C target-cpu=native` when either hostile
+`RUSTFLAGS` or hostile `CARGO_ENCODED_RUSTFLAGS` was present, despite a command-line
+`build.rustflags = ["-C", "target-cpu=generic"]` configuration. This follows Cargo's documented
+extra-flag precedence and is the reason a config-only W1.1a was rejected.
 
-Verify that:
+Land one standalone W1.1a commit containing all of the following and nothing from W1.1b:
 
-- the configured flags are present in the effective build;
-- developer-global `RUSTFLAGS` cannot silently strengthen the ISA;
-- the reference and Candle adapter builds do not inherit a host-native baseline;
-- existing exact outputs and repeatability evidence remain unchanged.
+- `.cargo/config.toml` sets the explicit default Rust baseline
+  `-C target-cpu=generic`; it contains no `target-cpu=native`. A per-target exception requires
+  focused evidence and an explicit plan revision.
+- A source-controlled, pre-Cargo **evidence launcher** runs fixed, `--locked` root-workspace and
+  `adapters/candle` evidence build/test requests. It must be runnable before any Cargo-built helper
+  and accept no arbitrary Cargo arguments, `--config`, or `cargo rustc --` passthrough.
+- Before it starts Cargo, the launcher fails closed on caller-supplied Rust flag, compiler, or
+  compiler-wrapper overrides: `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`,
+  `CARGO_BUILD_RUSTFLAGS`, every `CARGO_TARGET_*_RUSTFLAGS`, `RUSTC`,
+  `CARGO_BUILD_RUSTC`, `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`,
+  `CARGO_BUILD_RUSTC_WRAPPER`, and `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER`. It must then launch
+  Cargo with its own controlled compiler/wrapper settings. This admission check is deliberately
+  stricter than an allowlist of seemingly harmless caller flags.
+- A launcher-controlled effective-`rustc`-argv witness records every compiler invocation and
+  rejects a compilation invocation unless it has exactly one
+  `-C target-cpu=generic`, no other `target-cpu` setting, and no `target-feature` control. The
+  evidence records the fixed build request, compiler version query, and observed compiler argv so
+  W1.1b can later bind the relevant fields to provenance. Cargo compiler-probe queries are recorded
+  but are not compilation invocations for this predicate.
+- Positive root and Candle evidence builds retain the existing in-scope build and repeatability
+  regression checks, without changing comparison regimes or verdict semantics. Hostile tests prove
+  pre-Cargo rejection of each named concrete environment channel. For the
+  `CARGO_TARGET_*_RUSTFLAGS` family, a table-driven matcher test covers the full name pattern
+  (including a valid current-target spelling and a non-match) and one hostile end-to-end
+  representative proves rejection before Cargo. A strengthening value introduced through Cargo
+  configuration must be rejected by the effective-argv witness. The launcher has no bypass: a
+  direct `cargo` invocation is a developer build, not W1.1a evidence and cannot support a later
+  provenance, replay, or determinism claim.
 
-This is a build baseline, not proof that a binary carries every required pin.
+The evidence report is transient and must not be committed. W1.1a does not establish toolchain or
+binary provenance, hermetic caches/sources/network, linker or native-code closure, C/C++ ISA,
+runtime dispatch, FMA/fast-math policy, replay admission, or whole-binary determinism. Those
+remain W1.1b or later.
 
 #### W1.1b — verified execution context and build provenance (M)
 
-Extend the existing identity/provenance seams with required versus advisory fields.
+W1.1a's transient witness is not provenance or replay eligibility. Extend the existing
+identity/provenance seams with required versus advisory fields, binding the selected verified fields
+only after the broader W1.1b controls are accepted.
 
 Required pins include, where applicable:
 
@@ -489,11 +523,11 @@ Completed:
   scope audit ──> PAUSE recorded
   W0 b10107 UBSan retest ──> still red
 
-After architect accepts Revision 5:
+After delegated architect acceptance of Revision 6:
 
-W1.0 F-08 trusted-scope decision
+W1.0 F-08 trusted-scope decision (complete)
   │
-  └──> W1.1a standalone ISA pin
+  └──> W1.1a evidence-only ISA baseline + argv witness
          │
          └──> W1.1b verified provenance
                 │
@@ -617,9 +651,23 @@ python3 research/product-validation/tools/dv01_validator.py check-policy \
 Run focused nested-adapter gates for every adapter touched. Final Gate A evidence must also include a
 recursive clean-checkout replay, not only the working tree.
 
+For W1.1a specifically, also run the launcher's root and Candle positive evidence builds, its
+pre-Cargo hostile-environment tests, and its hostile Cargo-configuration/effective-argv witness
+test. Record their transient reports outside Git. A green direct Cargo build is not a substitute.
+
 ---
 
 ## 10. Revision history
+
+**Revision 6 (2026-07-26)** — corrects W1.1a after the pinned Cargo 1.94.0 hostile-override
+experiment disproved the config-only enforcement premise: both `RUSTFLAGS` and
+`CARGO_ENCODED_RUSTFLAGS` caused the effective compiler argv to use `target-cpu=native` despite
+the requested generic build configuration. Retains the checked-in generic default but requires a
+source-controlled pre-Cargo evidence launcher, fail-closed override admission, and an
+effective-`rustc`-argv witness for root and Candle evidence builds. Direct Cargo is explicitly
+non-evidence. Defers toolchain/binary provenance, hermeticity, native/linker closure, runtime
+dispatch, FMA policy, and replay admission to W1.1b or later. Accepted under the user's delegated
+architect authority on 2026-07-26, authorizing W1.1a after the completed W1.0 decision.
 
 **Revision 5 (2026-07-26)** — scope and sequencing correction after the blocking repository audit
 and W0 retest. Replaces the false “items 5, 6, and 9 remain” premise with the evidenced open set
