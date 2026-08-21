@@ -682,7 +682,7 @@ dependency, a green subset, or a persuasive historical anecdote is never a subst
 
 | Deferred | Reason |
 |---|---|
-| Historical llama.cpp demonstrations (#16942, #14848) | Phase B work. b10107 is also UBSan-red |
+| Historical llama.cpp demonstrations (graph-size UB per `decisions/llama-cpp-b10107-ubsan-retest.md`; cross-release embedding drift upstream #14848, fixed via #14927; repack thread-count garbling upstream #16942) | Phase B work. b10107 is also UBSan-red |
 | Five-to-ten historical-bug corpus | Gate B acceptance, not Gate A |
 | Swarm testing and NNSmith saturation avoidance | Useful future generator research; not required for the capped v0 |
 | Speculative parallel reduction | Optimize only after the serial reducer and stable predicate are evidenced |
