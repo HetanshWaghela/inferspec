@@ -17,3 +17,6 @@ __pycache__/
 
 # Pseudonymous product-research records are still private. Ignoring is not encryption.
 /research/product-validation/private/
+
+# Machine-local coding-agent tool state is never repository content.
+/.commandcode/
