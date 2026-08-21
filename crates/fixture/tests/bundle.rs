@@ -8,11 +8,15 @@ use inferspec_fixture::{
     BundleError, FixtureBundle, FixtureSources, FixtureStore, MANIFEST_CANONICAL_JSON,
     MODEL_SAFETENSORS, PROVENANCE_CANONICAL_JSON, SCENARIO_CANONICAL_JSON,
 };
-use inferspec_schema::canonical_json::{CanonicalJsonError, MAX_CANONICAL_JSON_BYTES};
+use inferspec_schema::{
+    ExecutionProvenance,
+    canonical_json::{self, CanonicalJsonError, MAX_CANONICAL_JSON_BYTES},
+};
+use serde_json::json;
 use tempfile::TempDir;
 
 struct SourceFixture {
-    _root: TempDir,
+    root: TempDir,
     sources: FixtureSources,
 }
 
@@ -30,10 +34,33 @@ fn source_fixture(tag: &str) -> SourceFixture {
         br#"{"kind":"prefill","schema":"inferspec.scenario","tokens":[1,2],"version":0}"#.to_vec();
     let provenance = format!(r#"{{"generator":"{tag}","version":0}}"#).into_bytes();
     let sources = FixtureSources::new(model, config, tokenizer, scenario, weights, provenance);
-    SourceFixture {
-        _root: root,
-        sources,
-    }
+    SourceFixture { root, sources }
+}
+
+fn execution_provenance() -> ExecutionProvenance {
+    const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let value = json!({
+        "schema": "inferspec.execution-provenance",
+        "version": 0,
+        "generation": {
+            "kind": "seeded_choice_sequence",
+            "version": 0,
+            "identity": DIGEST,
+        },
+        "reviewed_profile": "reference.scalar.v0",
+        "required": {
+            "batch_ubatch": {"state": "recorded", "value": {"batch_size": 1, "ubatch_size": 1}},
+            "threads_affinity": {"state": "recorded", "value": {"prefill_threads": 1, "decode_threads": 1, "policy": "not_pinned", "enforcement": "none"}},
+            "rust_isa": {"state": "recorded", "value": {"host": "aarch64_apple_darwin", "target": "aarch64_apple_darwin", "compiler": {"family": "rustc", "identity": DIGEST}, "requested_isa": "generic", "effective_isa": "generic"}},
+            "native_build": {"state": "unavailable", "reason": "not_audited"},
+            "runtime_dispatch": {"state": "unavailable", "reason": "not_audited"},
+            "floating_point": {"state": "unavailable", "reason": "not_audited"},
+            "attention": {"state": "recorded", "value": {"configured": "standard", "effective": "standard"}},
+            "sampling": {"state": "recorded", "value": {"decoding": {"kind": "greedy"}, "tie_policy": "lowest_token_id"}},
+        },
+        "advisory": {"labels": {"fixture_purpose": "bundle_test"}},
+    });
+    ExecutionProvenance::from_canonical_json(&canonical_json::to_vec(&value).unwrap()).unwrap()
 }
 
 #[test]
@@ -142,6 +169,53 @@ fn canonical_metadata_is_required_before_any_publication() {
         Err(BundleError::CanonicalJson(_))
     ));
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn strict_execution_provenance_uses_the_existing_bundle_slot() {
+    let source = source_fixture("strict-provenance");
+    let provenance = execution_provenance();
+    let sources = FixtureSources::new_with_execution_provenance(
+        source.root.path().join("input-model.safetensors"),
+        source.root.path().join("input-config.json"),
+        source.root.path().join("input-tokenizer.json"),
+        source.sources.scenario_canonical_json().to_vec(),
+        source.root.path().join("input-weights.bin"),
+        &provenance,
+    );
+    let sources = sources.unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let bundle = FixtureStore::new(root.path())
+        .unwrap()
+        .publish(&sources)
+        .unwrap();
+    let opened = FixtureBundle::open(bundle.path()).unwrap();
+
+    assert_eq!(
+        opened
+            .execution_provenance()
+            .unwrap()
+            .requirements_digest()
+            .unwrap(),
+        provenance.requirements_digest().unwrap()
+    );
+    assert_eq!(
+        opened.provenance_canonical_json().unwrap(),
+        provenance.canonical_json().unwrap()
+    );
+}
+
+#[test]
+fn legacy_provenance_remains_structurally_verified_but_is_not_a_trusted_contract() {
+    let source = source_fixture("legacy-provenance");
+    let root = tempfile::tempdir().unwrap();
+    let bundle = FixtureStore::new(root.path())
+        .unwrap()
+        .publish(&source.sources)
+        .unwrap();
+    let opened = FixtureBundle::open(bundle.path()).unwrap();
+
+    assert!(opened.execution_provenance().is_err());
 }
 
 #[test]

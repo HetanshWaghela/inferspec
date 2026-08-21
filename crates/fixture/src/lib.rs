@@ -6,7 +6,9 @@ use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 use inferspec_schema::canonical_json::{self, CanonicalJsonError, MAX_CANONICAL_JSON_BYTES};
-use inferspec_schema::{BlobDigest, FixtureId, SPEC_VERSION};
+use inferspec_schema::{
+    BlobDigest, ExecutionProvenance, ExecutionProvenanceError, FixtureId, SPEC_VERSION,
+};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -48,6 +50,9 @@ pub enum BundleError {
     /// Canonical JSON validation failed.
     #[error("invalid canonical JSON: {0}")]
     CanonicalJson(#[from] CanonicalJsonError),
+    /// Execution provenance does not satisfy the strict v0 contract.
+    #[error("invalid execution provenance: {0}")]
+    ExecutionProvenance(#[from] ExecutionProvenanceError),
     /// A fixed bundle file is absent.
     #[error("missing bundle file: {0}")]
     MissingFile(String),
@@ -110,6 +115,34 @@ impl FixtureSources {
             source_weights: source_weights.into(),
             provenance_canonical_json,
         }
+    }
+
+    /// Creates a publication input with strict v0 execution provenance.
+    ///
+    /// The resulting bytes occupy the bundle's existing
+    /// [`PROVENANCE_CANONICAL_JSON`] slot.  This does not create an execution
+    /// authority, local attestation, or second bundle format.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `provenance` cannot be represented as the strict
+    /// canonical v0 contract.
+    pub fn new_with_execution_provenance(
+        model_safetensors: impl Into<PathBuf>,
+        config_json: impl Into<PathBuf>,
+        tokenizer_json: impl Into<PathBuf>,
+        scenario_canonical_json: Vec<u8>,
+        source_weights: impl Into<PathBuf>,
+        provenance: &ExecutionProvenance,
+    ) -> Result<Self, BundleError> {
+        Ok(Self::new(
+            model_safetensors,
+            config_json,
+            tokenizer_json,
+            scenario_canonical_json,
+            source_weights,
+            provenance.canonical_json()?,
+        ))
     }
 
     /// Returns the exact canonical scenario bytes.
@@ -363,6 +396,37 @@ impl FixtureBundle {
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Reads the existing provenance slot after re-verifying its bundle.
+    ///
+    /// Legacy fixtures remain structurally valid, but callers that need the
+    /// W1.1b contract must use [`Self::execution_provenance`] and receive a
+    /// typed error when a legacy document is not strict v0 provenance.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the bundle has changed, its provenance document is
+    /// unreadable, or its control-plane size limit is exceeded.
+    pub fn provenance_canonical_json(&self) -> Result<Vec<u8>, BundleError> {
+        let verified = Self::open(&self.path)?;
+        read_control_document(&verified.path.join(PROVENANCE_CANONICAL_JSON))
+    }
+
+    /// Parses strict v0 execution requirements from the existing provenance
+    /// slot after re-verifying its bundle.
+    ///
+    /// This access method is intentionally data-only: a successful parse does
+    /// not select an adapter, authorize a program, establish a local binary or
+    /// loader closure, or make an execution verdict.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the bundle changed or if its provenance is absent,
+    /// noncanonical, legacy, malformed, or outside the closed v0 contract.
+    pub fn execution_provenance(&self) -> Result<ExecutionProvenance, BundleError> {
+        let bytes = self.provenance_canonical_json()?;
+        ExecutionProvenance::from_canonical_json(&bytes).map_err(BundleError::from)
     }
 }
 
