@@ -20,3 +20,6 @@ __pycache__/
 
 # Machine-local coding-agent tool state is never repository content.
 /.commandcode/
+
+# The untracked session baton is machine-local scratch, never repository content.
+/HANDOFF.md
