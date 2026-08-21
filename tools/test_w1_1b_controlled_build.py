@@ -206,6 +206,53 @@ class WitnessTests(unittest.TestCase):
         self.assertNotIn("raw_rustc_argv", record)
         self.assertNotIn("effective_rustc_argv", record)
 
+    def test_nested_launcher_composition_is_stripped_exactly_once(self) -> None:
+        """Cargo composes RUSTC_WRAPPER with RUSTC_WORKSPACE_WRAPPER."""
+
+        script = str(COLLECTOR.SCRIPT)
+        compilation = self.compilation("-Ctarget-cpu=generic")
+        for depth in (1, 2):
+            with tempfile.TemporaryDirectory() as directory:
+                witness = Path(directory)
+                environment = {
+                    COLLECTOR.WITNESS_DIRECTORY: str(witness),
+                    COLLECTOR.WITNESS_REQUEST: "reference",
+                    COLLECTOR.WITNESS_RUSTC: "/reviewed/rustc",
+                    COLLECTOR.WITNESS_POLICY: COLLECTOR.POLICY_REFERENCE,
+                }
+                executed: list[list[str]] = []
+                with mock.patch.object(COLLECTOR.os, "execv", side_effect=lambda p, a: executed.append(a)):
+                    status = COLLECTOR.run_witness(
+                        [script] * depth + ["/reviewed/rustc", *compilation], environment
+                    )
+                records = [
+                    json.loads(path.read_text(encoding="utf-8")) for path in witness.glob("*.json")
+                ]
+            with self.subTest(depth=depth):
+                if depth == 1:
+                    self.assertIsNone(status)  # execv replaced the process
+                    self.assertEqual(len(executed), 1)
+                    self.assertEqual(executed[0][0], "/reviewed/rustc")
+                    self.assertEqual(records[-1]["verdict"], "accepted")
+                else:
+                    self.assertEqual(status, COLLECTOR.WITNESS_FAILURE)
+                    self.assertEqual(executed, [])
+                    self.assertEqual(records[-1]["verdict"], "rejected")
+
+    def test_unwrapped_foreign_compiler_is_still_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            witness = Path(directory)
+            environment = {
+                COLLECTOR.WITNESS_DIRECTORY: str(witness),
+                COLLECTOR.WITNESS_REQUEST: "reference",
+                COLLECTOR.WITNESS_RUSTC: "/reviewed/rustc",
+                COLLECTOR.WITNESS_POLICY: COLLECTOR.POLICY_REFERENCE,
+            }
+            status = COLLECTOR.run_witness(
+                ["/hostile/rustc", *self.compilation("-Ctarget-cpu=generic")], environment
+            )
+        self.assertEqual(status, COLLECTOR.WITNESS_FAILURE)
+
 
 class SourceAndReportTests(unittest.TestCase):
     """Archive/source rejection and report fields preserve the no-authority boundary."""

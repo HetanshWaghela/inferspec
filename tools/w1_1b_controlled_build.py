@@ -644,7 +644,26 @@ def run_witness(arguments: Sequence[str], environment: Mapping[str, str]) -> int
         return WITNESS_FAILURE
 
     if Path(candidate[0]).absolute() != Path(rustc).absolute():
-        return reject("witness compiler differs from the launcher-controlled rustc")
+        # Cargo composes RUSTC_WRAPPER with RUSTC_WORKSPACE_WRAPPER, so a
+        # workspace-member invocation can arrive with one leading copy of
+        # this launcher.  Strip exactly one level; deeper nesting is a
+        # hostile or misconfigured composition and fails closed.
+        try:
+            nested_launcher = Path(candidate[0]).resolve() == SCRIPT.resolve()
+        except OSError:
+            nested_launcher = False
+        if not nested_launcher:
+            return reject("witness compiler differs from the launcher-controlled rustc")
+        if len(candidate) < 2:
+            return reject("nested witness lacks rustc argv")
+        candidate = candidate[1:]
+        try:
+            if Path(candidate[0]).resolve() == SCRIPT.resolve():
+                return reject("nested witness depth is not accepted")
+        except OSError:
+            pass
+        if Path(candidate[0]).absolute() != Path(rustc).absolute():
+            return reject("witness compiler differs from the launcher-controlled rustc")
     compiler_arguments = candidate[1:]
     record["kind"] = compiler_kind(compiler_arguments)
     try:
