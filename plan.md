@@ -1,12 +1,12 @@
 # InferSpec execution plan — Gate A completion
 
-- **Status:** Revision 8 accepted for execution. W1.0 and W1.1a are complete; this acceptance
-  authorizes W1.1b's typed provenance-contract and local build-attestation work only. Every later
-  workstream, including W1.2 launch/replay mechanics, remains gated by §3 and §5. It authorizes no
-  product claim or trusted replay.
-- **Approval date:** 2026-07-26
-- **Evidence snapshot:** 2026-07-26
-- **Revision:** 8 — latest execution plan. See §10.
+- **Status:** Revision 9 accepted for execution. W1.0, W1.1a, and the W1.1b contract are complete;
+  this revision records accepted out-of-order W2.4 groundwork and corrects historical issue
+  references. Every later workstream, including W1.2 launch/replay mechanics, remains gated by §3
+  and §5. It authorizes no product claim or trusted replay.
+- **Approval date:** 2026-08-21
+- **Evidence snapshot:** 2026-08-21
+- **Revision:** 9 — latest execution plan. See §10.
 - **Owner:** InferSpec architect
 - **Governing source:** [`inferspec_final_flexible_plan.md`](inferspec_final_flexible_plan.md).
   That document remains normative. If this plan conflicts with it, the governing plan wins.
@@ -735,6 +735,20 @@ digest, or unavailable required field is not trusted admission.
 ---
 
 ## 10. Revision history
+
+**Revision 9 (2026-08-21)** — records two accepted out-of-order items and one record correction.
+First, the W2.4 capped-generator groundwork (pinned ChaCha8 choice sequence, dense-Llama
+validity-by-construction generation, five fault operators) is accepted as exploration committed
+ahead of W2.1/W2.2; it makes no Gate A claim and changes no normative semantics. When W2.2 lands,
+the schema owns fault-operator identity types and the generator consumes them — generators
+produce, schemas name. Second, the W1.1b contract, reviewed-profile registry, sealed capture
+path, retained-evidence parser, and controlled collector (including the retained generic-only
+Candle control and three-run repeatability evidence) are recorded as complete mechanism; real
+candidate profiles remain capture-blocked and admission-blocked until the auditable-proofs
+successor decision accepts closure and FMA/fast-math evidence semantics. Third, the historical
+llama.cpp references are corrected: the graph-size UB is identified by its reproduced evidence
+record rather than an upstream number; upstream #16942 is the repack thread-count garbling case
+and #14848 is cross-release embedding drift fixed via #14927.
 
 **Revision 8 (2026-07-26)** — accepts the scoped F-08 companion
 `w1-1b-verified-execution-provenance.md` after independent fixture/schema and runtime/closure
