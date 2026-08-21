@@ -296,6 +296,145 @@ class SourceAndReportTests(unittest.TestCase):
         )
 
 
+class FmaProbeTests(unittest.TestCase):
+    """The fixed FMA-contraction probe argv, parser, and witness integration."""
+
+    @staticmethod
+    def full_assembly() -> str:
+        """Return pinned-toolchain-shaped asm covering every fixed class."""
+
+        return "\n".join(
+            [
+                "\t.subsections_via_symbols",
+                "\t.globl\t_w1_1b_fma_probe_probe_explicit_mul_add",
+                "_w1_1b_fma_probe_probe_explicit_mul_add:",
+                "\tfmadd\ts0, s0, s1, s2",
+                "\tret",
+                "",
+                "\t.globl\t_w1_1b_fma_probe_probe_fused_expression",
+                "_w1_1b_fma_probe_probe_fused_expression:",
+                "\tfmul\ts0, s0, s1",
+                "\tfadd\ts0, s0, s1",
+                "\tret",
+                "",
+                "\t.globl\t_w1_1b_fma_probe_probe_mixed_products",
+                "_w1_1b_fma_probe_probe_mixed_products:",
+                "\tfmul\ts0, s0, s1",
+                "\tfadd\ts0, s0, s2",
+                "\tret",
+                "",
+                "\t.globl\t_w1_1b_fma_probe_probe_square_then_add",
+                "_w1_1b_fma_probe_probe_square_then_add:",
+                "\tfmul\ts0, s0, s0",
+                "\tfadd\ts0, s0, s1",
+                "\tret",
+                "",
+                "\t.globl\t_w1_1b_fma_probe_probe_chained_products",
+                "_w1_1b_fma_probe_probe_chained_products:",
+                "\tfmul\ts0, s0, s1",
+                "\tfadd\ts0, s0, s2",
+                "\tret",
+                "",
+            ]
+        )
+
+    def test_probe_arguments_match_the_reviewed_lane_policies(self) -> None:
+        reference = COLLECTOR.fma_probe_arguments(COLLECTOR.POLICY_REFERENCE)
+        self.assertNotIn("--target", reference)
+        self.assertIn("target-cpu=generic", reference)
+        self.assertNotIn("target-feature=+fp16", " ".join(reference))
+        candle = COLLECTOR.fma_probe_arguments(COLLECTOR.POLICY_CANDLE)
+        self.assertEqual(candle[candle.index("--target") + 1], COLLECTOR.CANDLE_TARGET)
+        self.assertIn("target-cpu=generic", candle)
+        self.assertIn("target-feature=+fp16", candle)
+        for arguments in (reference, candle):
+            with self.subTest(policy="lane"):
+                self.assertEqual(arguments[arguments.index("--crate-name") + 1], COLLECTOR.FMA_PROBE_CRATE_NAME)
+                self.assertIn("--emit=asm", arguments)
+                self.assertTrue(arguments[-1].endswith("fma_contraction_v0.rs"))
+        with self.assertRaises(COLLECTOR.ControlledBuildError):
+            COLLECTOR.fma_probe_arguments(COLLECTOR.POLICY_CANDLE_GENERIC_CONTROL)
+
+    def test_classification_covers_every_fixed_class_from_real_sections(self) -> None:
+        assembly = self.full_assembly()
+        self.assertEqual(
+            COLLECTOR.classify_fma_probe_asm(assembly),
+            {
+                "explicit_mul_add": "contracted",
+                "fused_expression": "not_contracted",
+                "mixed_products": "not_contracted",
+                "square_then_add": "not_contracted",
+                "chained_products": "not_contracted",
+            },
+        )
+
+    def test_missing_class_or_unknown_symbols_fail_closed(self) -> None:
+        partial = (
+            "\t.globl\t_w1_1b_fma_probe_probe_explicit_mul_add\n"
+            "_w1_1b_fma_probe_probe_explicit_mul_add:\n"
+            "\tfmadd\ts0, s0, s1, s2\n"
+        )
+        with self.assertRaises(COLLECTOR.CargoFailure):
+            COLLECTOR.classify_fma_probe_asm(partial)
+        foreign = "\t.globl\t_other_symbol\n_other_symbol:\n\tfmadd\ts0, s0, s1, s2\n"
+        with self.assertRaises(COLLECTOR.CargoFailure):
+            COLLECTOR.classify_fma_probe_asm(foreign)
+
+    def test_probe_runner_requires_accepted_witnesses_and_digests_records(self) -> None:
+        accepted = [
+            {
+                "kind": "compilation",
+                "request": "fma-probe-reference",
+                "verdict": "accepted",
+                "effective_argv_sha256": "a" * 64,
+            }
+        ]
+        assembly = self.full_assembly()
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory)
+            for lane in ("reference", "candle"):
+                witness = evidence / "fma-probe-evidence" / f"fma-probe-{lane}" / "witness"
+                witness.mkdir(parents=True)
+                record = dict(accepted[0], request=f"fma-probe-{lane}")
+                (witness / "1-record.json").write_text(json.dumps(record), encoding="utf-8")
+            with (
+                mock.patch.object(
+                    COLLECTOR,
+                    "fma_probe_arguments",
+                    return_value=("--emit=asm", "-o", "-", "probe.rs"),
+                ),
+                mock.patch.object(
+                    COLLECTOR.subprocess,
+                    "run",
+                    return_value=mock.Mock(returncode=0, stdout=assembly.encode(), stderr=b""),
+                ),
+            ):
+                entries = COLLECTOR.run_fma_probes("/reviewed/rustc", Path("/checkout"), evidence / "fma-probe-evidence")
+        self.assertEqual(len(entries), 2)
+        for entry in entries:
+            with self.subTest(lane=entry["lane"]):
+                self.assertEqual(entry["protocol"], COLLECTOR.FMA_PROBE_PROTOCOL)
+                self.assertEqual(entry["classification"]["explicit_mul_add"], "contracted")
+                self.assertEqual(len(entry["witness_digest"]), 64)
+
+        rejected = [dict(accepted[0], verdict="rejected")]
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory)
+            witness = evidence / "fma-probe-evidence" / "fma-probe-reference" / "witness"
+            witness.mkdir(parents=True)
+            (witness / "1-record.json").write_text(json.dumps(rejected[0]), encoding="utf-8")
+            with (
+                mock.patch.object(COLLECTOR, "fma_probe_arguments", return_value=("--emit=asm", "probe.rs")),
+                mock.patch.object(
+                    COLLECTOR.subprocess,
+                    "run",
+                    return_value=mock.Mock(returncode=0, stdout=assembly.encode(), stderr=b""),
+                ),
+            ):
+                with self.assertRaises(COLLECTOR.CargoFailure):
+                    COLLECTOR.run_fma_probes("/reviewed/rustc", Path("/checkout"), evidence / "fma-probe-evidence")
+
+
 class ControlAndRepeatabilityTests(unittest.TestCase):
     """The retained generic-only control and three-run repeatability evidence."""
 

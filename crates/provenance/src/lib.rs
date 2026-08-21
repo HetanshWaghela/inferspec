@@ -15,6 +15,7 @@
 mod admission;
 mod attestation;
 mod capture;
+mod probe;
 mod profile;
 
 pub use admission::{
@@ -28,6 +29,9 @@ pub use attestation::{
 };
 pub use capture::{CaptureError, ReviewedClosure, ReviewedClosureBuilder, capture_attestation};
 pub use inferspec_schema::ReviewedProfileId;
+pub use probe::{
+    FMA_PROBE_PROTOCOL_V0, FmaContractionClass, FmaContractionProbeV0, FmaProbeClass, ProbeError,
+};
 pub use profile::{
     CandidateAvailability, RegistryError, ReviewedExecutionProfile, reviewed_profile,
 };

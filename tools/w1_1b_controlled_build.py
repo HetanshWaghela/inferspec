@@ -47,6 +47,20 @@ POLICY_CANDLE_GENERIC_CONTROL = "candle-aarch64-generic-control"
 REPEATABILITY_TEST = "three_fresh_stock_subprocesses_are_exactly_repeatable_without_comparison"
 GENERIC_CONTROL_EXPECTED_CRATE = "gemm-f16"
 GENERIC_CONTROL_EXPECTED_DIAGNOSTIC = "fullfp16"
+FMA_PROBE_PROTOCOL = "fma-contraction-v0"
+FMA_PROBE_CLASSES = (
+    "explicit_mul_add",
+    "fused_expression",
+    "mixed_products",
+    "square_then_add",
+    "chained_products",
+)
+FMA_PROBE_CONTRACTED_MNEMONICS = frozenset({"fmadd", "fmadds"})
+FMA_PROBE_CRATE_NAME = "w1_1b_fma_probe"
+FMA_PROBE_LANES = (
+    ("reference", POLICY_REFERENCE),
+    ("candle", POLICY_CANDLE),
+)
 
 
 class ControlledBuildError(Exception):
@@ -845,6 +859,133 @@ def write_report(path: Path, report: Mapping[str, object]) -> None:
     path.write_text(json.dumps(report, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
 
 
+def fma_probe_arguments(lane_policy: str) -> tuple[str, ...]:
+    """Return the fixed probe compile argv for one reviewed lane policy."""
+
+    if lane_policy == POLICY_CANDLE:
+        codegen = ("-C", "target-cpu=generic", "-C", "target-feature=+fp16")
+        target = ("--target", CANDLE_TARGET)
+    elif lane_policy == POLICY_REFERENCE:
+        codegen = ("-C", "target-cpu=generic")
+        target = ()
+    else:
+        raise ControlledBuildError("probe compile requires a reviewed lane policy")
+    return (
+        "--crate-name",
+        FMA_PROBE_CRATE_NAME,
+        "--crate-type=lib",
+        "--edition=2021",
+        *target,
+        "-C",
+        "opt-level=2",
+        "-C",
+        "debug-assertions=off",
+        *codegen,
+        "--emit=asm",
+        "-o",
+        "-",
+        str(ROOT / "tools/w1_1b_probe_sources/fma_contraction_v0.rs"),
+    )
+
+
+def split_fma_probe_sections(assembly: str) -> dict[str, str]:
+    """Split rustc asm text into per-symbol sections keyed by class label."""
+
+    prefix = f"{FMA_PROBE_CRATE_NAME}_probe_"
+    sections: dict[str, str] = {}
+    current: str | None = None
+    lines: list[str] = []
+    for line in assembly.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(".globl\t") or stripped.startswith(".global\t"):
+            symbol = stripped.split("\t", 1)[1].strip()
+            name = symbol[1:] if symbol.startswith("_") else symbol
+            if name.startswith(prefix):
+                if current is not None:
+                    sections[current] = "\n".join(lines)
+                current = name.removeprefix(prefix)
+                lines = []
+                continue
+        if current is not None:
+            lines.append(line)
+    if current is not None:
+        sections[current] = "\n".join(lines)
+    return sections
+
+
+def classify_fma_probe_asm(assembly: str) -> dict[str, str]:
+    """Classify each fixed expression class from pinned-toolchain assembly text."""
+
+    sections = split_fma_probe_sections(assembly)
+    classification: dict[str, str] = {}
+    for class_name in FMA_PROBE_CLASSES:
+        body = sections.get(class_name)
+        if body is None:
+            raise CargoFailure("FMA probe assembly is missing a fixed expression class")
+        mnemonics = {
+            word.strip(",").lower()
+            for line in body.splitlines()
+            for word in line.split()
+            if word.strip(",").lower() in FMA_PROBE_CONTRACTED_MNEMONICS
+        }
+        classification[class_name] = "contracted" if mnemonics else "not_contracted"
+    return classification
+
+
+def run_fma_probes(rustc: str, checkout: Path, evidence_directory: Path) -> list[dict[str, object]]:
+    """Compile the fixed expression set under each witnessed lane and digest it."""
+
+    entries: list[dict[str, object]] = []
+    for lane_name, lane_policy in FMA_PROBE_LANES:
+        request = f"fma-probe-{lane_name}"
+        witness_dir = evidence_directory / request / "witness"
+        witness_dir.mkdir(parents=True, exist_ok=True)
+        environment = tool_query_environment()
+        environment.update(
+            {
+                "RUSTC_WRAPPER": str(SCRIPT),
+                "RUSTC_WORKSPACE_WRAPPER": str(SCRIPT),
+                WITNESS_MARKER: "1",
+                WITNESS_DIRECTORY: str(witness_dir),
+                WITNESS_REQUEST: request,
+                WITNESS_RUSTC: rustc,
+                WITNESS_POLICY: lane_policy,
+            }
+        )
+        arguments = [rustc, *fma_probe_arguments(lane_policy)]
+        try:
+            completed = subprocess.run(
+                [str(SCRIPT), *arguments],
+                check=False,
+                cwd=checkout,
+                env=environment,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        except OSError as error:
+            raise CargoFailure(
+                f"could not execute the {lane_name} FMA probe: {error.strerror}"
+            ) from error
+        if completed.returncode != 0:
+            raise CargoFailure(f"fixed {lane_name} FMA probe failed with exit status {completed.returncode}")
+        records = read_request_records(witness_dir, request)
+        if not records or any(record.get("verdict") != "accepted" for record in records):
+            raise CargoFailure(f"fixed {lane_name} FMA probe lacks accepted witness evidence")
+        assembly = completed.stdout.decode("utf-8", errors="strict")
+        classification = classify_fma_probe_asm(assembly)
+        entries.append(
+            {
+                "lane": lane_name,
+                "protocol": FMA_PROBE_PROTOCOL,
+                "classification": classification,
+                "witness_digest": digest_bytes(
+                    json.dumps(records, sort_keys=True, separators=(",", ":")).encode()
+                ),
+            }
+        )
+    return entries
+
+
 def run_controlled_build() -> Path:
     """Collect a fresh local record for the fixed reference and Candle candidates."""
 
@@ -918,6 +1059,10 @@ def run_controlled_build() -> Path:
             if not isinstance(builds, list):
                 raise CargoFailure("collector report build inventory is invalid")
             builds.append(build_report_entry(request, result, records))
+        stage = "fma-probe"
+        report["fma_contraction_probes"] = run_fma_probes(
+            rustc, checkout, report_directory / "fma-probe-evidence"
+        )
         report["outcome"] = "evidence-collected"
     except ControlledBuildError as error:
         report["failure_stage"] = stage
