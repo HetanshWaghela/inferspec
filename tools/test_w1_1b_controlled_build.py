@@ -104,11 +104,13 @@ class AdmissionTests(unittest.TestCase):
                 witness_dir=root / "witness",
                 request=request,
                 rustc="/reviewed/rustc",
+                rustdoc="/reviewed/rustdoc",
             )
         for name in ("CARGO_REGISTRY_TOKEN", "CC", "DYLD_LIBRARY_PATH"):
             self.assertNotIn(name, environment)
         self.assertNotEqual(environment["HOME"], inherited["HOME"])
         self.assertEqual(environment["RUSTC"], "/reviewed/rustc")
+        self.assertEqual(environment["RUSTDOC"], "/reviewed/rustdoc")
         self.assertEqual(environment["CARGO_HOME"], str(root / "cargo-home"))
         self.assertEqual(environment["PATH"], ":".join(COLLECTOR.SYSTEM_COMMAND_PATH))
 
@@ -341,6 +343,7 @@ class ControlAndRepeatabilityTests(unittest.TestCase):
                 witness_dir=root / "witness",
                 request=candle,
                 rustc="/reviewed/rustc",
+                rustdoc="/reviewed/rustdoc",
             )
         self.assertEqual(
             environment["CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS"],
@@ -359,6 +362,7 @@ class ControlAndRepeatabilityTests(unittest.TestCase):
                 witness_dir=root / "witness",
                 request=request,
                 rustc="/reviewed/rustc",
+                rustdoc="/reviewed/rustdoc",
             )
         self.assertEqual(
             environment["CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS"],

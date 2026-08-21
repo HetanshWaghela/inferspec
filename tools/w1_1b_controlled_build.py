@@ -680,7 +680,7 @@ def run_witness(arguments: Sequence[str], environment: Mapping[str, str]) -> int
 
 
 def controlled_environment(
-    inherited: Mapping[str, str], *, cargo_home: Path, target_dir: Path, witness_dir: Path, request: BuildRequest, rustc: str
+    inherited: Mapping[str, str], *, cargo_home: Path, target_dir: Path, witness_dir: Path, request: BuildRequest, rustc: str, rustdoc: str
 ) -> dict[str, str]:
     """Create a minimal fresh child environment after all caller controls are rejected."""
 
@@ -692,6 +692,10 @@ def controlled_environment(
         "CARGO_BUILD_TARGET_DIR": str(target_dir),
         "RUSTC": rustc,
         "CARGO_BUILD_RUSTC": rustc,
+        # Doctest compilation invokes rustdoc, which Cargo resolves from PATH
+        # unless pinned.  The minimal child PATH has no rustdoc, so the
+        # launcher-owned reviewed binary is explicit.
+        "RUSTDOC": rustdoc,
         "RUSTC_WRAPPER": str(SCRIPT),
         "CARGO_BUILD_RUSTC_WRAPPER": str(SCRIPT),
         "RUSTC_WORKSPACE_WRAPPER": str(SCRIPT),
@@ -866,12 +870,16 @@ def run_controlled_build() -> Path:
         rustc_tool, rustup_again = resolve_rust_tool("rustc")
         if rustup_tool != rustup_again:
             raise ToolError("rustup identity changed while resolving controlled Rust tools")
+        rustdoc_tool, rustup_once_more = resolve_rust_tool("rustdoc")
+        if rustup_once_more != rustup_tool:
+            raise ToolError("rustup identity changed while resolving controlled Rust tools")
         git = git_tool.path
         cargo = cargo_tool.path
         rustc = rustc_tool.path
         report["tool_identities"] = {
             "cargo": cargo_tool.identity,
             "git": git_tool.identity,
+            "rustdoc": rustdoc_tool.identity,
             "rustc": rustc_tool.identity,
             "rustup": rustup_tool.identity,
         }
@@ -896,6 +904,7 @@ def run_controlled_build() -> Path:
                 witness_dir=witness_dir,
                 request=request,
                 rustc=rustc,
+                rustdoc=rustdoc_tool.path,
             )
             result = run_cargo(cargo, checkout, request, environment)
             records = read_request_records(witness_dir, request.name)
