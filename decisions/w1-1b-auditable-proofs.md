@@ -1,12 +1,12 @@
 # W1.1b auditable proofs: closure resolution and policy probes
 
-- **Status:** Proposed — pending architect acceptance
+- **Status:** Accepted scoped successor to W1.1b verified execution provenance
 - **Task:** `W1.1b` successor scope
 - **Companion to:** [`w1-1b-verified-execution-provenance.md`](w1-1b-verified-execution-provenance.md)
 - **Governing source:** [`inferspec_final_flexible_plan.md`](../inferspec_final_flexible_plan.md)
   and [`plan.md`](../plan.md), Revision 9
 - **Decision owner:** InferSpec architect
-- **Date:** 2026-08-21
+- **Date:** 2026-08-21 (accepted by the architect on 2026-08-21)
 - **Scope:** The auditable-proof framework that can flip required-unavailable facts to recorded
   expectations: a bounded Apple closure-resolution format v0, per-fact probe protocols, and the
   sealing-channel trust assumption. It adds no replay command, launch path, capsule transport,
