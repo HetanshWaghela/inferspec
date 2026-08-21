@@ -1,12 +1,13 @@
 # InferSpec execution plan — Gate A completion
 
-- **Status:** Revision 9 accepted for execution. W1.0, W1.1a, and the W1.1b contract are complete;
-  this revision records accepted out-of-order W2.4 groundwork and corrects historical issue
-  references. Every later workstream, including W1.2 launch/replay mechanics, remains gated by §3
-  and §5. It authorizes no product claim or trusted replay.
+- **Status:** Revision 10 accepted for execution. W1.0, W1.1a, the W1.1b contract, and the
+  auditable-proofs implementation (reference-profile flip included) are complete; this revision
+  records that mechanism and keeps Candle closed pending its closure-contract design step. Every
+  later workstream, including W1.2 launch/replay mechanics, remains gated by §3 and §5. It
+  authorizes no product claim or trusted replay.
 - **Approval date:** 2026-08-21
 - **Evidence snapshot:** 2026-08-21
-- **Revision:** 9 — latest execution plan. See §10.
+- **Revision:** 10 — latest execution plan. See §10.
 - **Owner:** InferSpec architect
 - **Governing source:** [`inferspec_final_flexible_plan.md`](inferspec_final_flexible_plan.md).
   That document remains normative. If this plan conflicts with it, the governing plan wins.
@@ -735,6 +736,23 @@ digest, or unavailable required field is not trusted admission.
 ---
 
 ## 10. Revision history
+
+**Revision 10 (2026-08-21)** — records the auditable-proofs implementation as complete mechanism
+for the reference profile, with no new normative semantics beyond the accepted successor. The
+three probe planes (FMA contraction classification v0, fast-math absence v0, capability-vector
+dispatch v0), the bounded `AppleDyldV0` closure resolver (`crates/closure`), and the witnessed
+collector probe steps landed and were exercised end-to-end in a fresh controlled-build evidence
+run on real hardware (55/195/176 witnessed compilations across reference/Candle/control lanes;
+probes measured per lane; generic-only negative control still fails on the expected gemm-f16
+fullfp16 diagnostic). `reference.scalar.v0` flipped as one set: recorded FMA/fast-math probe
+expectations derived from readable reviewed measurement constants through the tested digest
+vocabulary, plus its measured four-component closure contract (executable, two shared-cache
+system libraries recorded honestly as missing, dynamic loader). Candle deliberately remains
+fully closed — its probe measurements exist but its closure contract (which binary a `cargo
+test` build attests) needs a successor design step; a profile flips every gate as one set or
+not at all. `availability()` now scans every fact canonically instead of hardcoding FMA/fast-math.
+Admission remains blocked for both candidates by the still-unaudited source-tree and compiler
+identities and W1.2's future launch binding; no verdict, tolerance, or Gate A claim changes.
 
 **Revision 9 (2026-08-21)** — records two accepted out-of-order items and one record correction.
 First, the W2.4 capped-generator groundwork (pinned ChaCha8 choice sequence, dense-Llama
