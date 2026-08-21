@@ -269,6 +269,13 @@ dependencies = [
 [[package]]
 name = "inferspec-gen"
 version = "0.1.0"
+dependencies = [
+ "inferspec-fixture",
+ "inferspec-schema",
+ "rand",
+ "rand_chacha",
+ "tempfile",
+]
 
 [[package]]
 name = "inferspec-normalize"
