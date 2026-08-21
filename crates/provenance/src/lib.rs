@@ -30,7 +30,11 @@ pub use attestation::{
 pub use capture::{CaptureError, ReviewedClosure, ReviewedClosureBuilder, capture_attestation};
 pub use inferspec_schema::ReviewedProfileId;
 pub use probe::{
-    FMA_PROBE_PROTOCOL_V0, FmaContractionClass, FmaContractionProbeV0, FmaProbeClass, ProbeError,
+    CAPABILITY_VECTOR_PROBE_PROTOCOL_V0, CapabilityObservation, CapabilityProbeError,
+    CapabilityVectorDispatchProbeV0, CapabilityVectorKey, DeclaredBackendIdentity,
+    FAST_MATH_PROBE_PROTOCOL_V0, FMA_PROBE_PROTOCOL_V0, FastMathAbsenceAssertion,
+    FastMathAbsenceProbeV0, FastMathProbeArtifact, FmaContractionClass, FmaContractionProbeV0,
+    FmaProbeClass, ProbeError,
 };
 pub use profile::{
     CandidateAvailability, RegistryError, ReviewedExecutionProfile, reviewed_profile,

@@ -434,6 +434,102 @@ class FmaProbeTests(unittest.TestCase):
                 with self.assertRaises(COLLECTOR.CargoFailure):
                     COLLECTOR.run_fma_probes("/reviewed/rustc", Path("/checkout"), evidence / "fma-probe-evidence")
 
+    def test_fast_math_ir_arguments_match_the_reviewed_lane_policies(self) -> None:
+        reference = COLLECTOR.fast_math_probe_arguments(COLLECTOR.POLICY_REFERENCE)
+        self.assertIn("--emit=llvm-ir", reference)
+        self.assertNotIn("--target", reference)
+        candle = COLLECTOR.fast_math_probe_arguments(COLLECTOR.POLICY_CANDLE)
+        self.assertEqual(candle[candle.index("--target") + 1], COLLECTOR.CANDLE_TARGET)
+        self.assertIn("target-feature=+fp16", candle)
+        with self.assertRaises(COLLECTOR.ControlledBuildError):
+            COLLECTOR.fast_math_probe_arguments(COLLECTOR.POLICY_CANDLE_GENERIC_CONTROL)
+
+    def test_fast_math_absence_assertion_detects_reassociation_flags(self) -> None:
+        clean = (
+            "define float @w1_1b_fma_probe_probe_fused_expression(float %a, float %b, float %c) {\n"
+            "  %p = fmul float %a, %b\n"
+            "  %s = fadd float %p, %c\n"
+            "  ret float %s\n"
+            "}\n"
+        )
+        self.assertEqual(
+            COLLECTOR.classify_fast_math_ir(clean),
+            {"fma_contraction_source": "absent"},
+        )
+        for hostile in [
+            clean.replace("fmul float", "fmul fast float"),
+            clean.replace("fmul float", "fmul reassoc float"),
+            clean.replace("fmul float", "fmul contract float"),
+            clean.replace("fmul float", "fmul nnan float"),
+            clean + 'attributes #0 = { "afn" }\n',
+        ]:
+            with self.subTest(hostile=hostile.splitlines()[2]):
+                self.assertEqual(
+                    COLLECTOR.classify_fast_math_ir(hostile),
+                    {"fma_contraction_source": "present"},
+                )
+
+    def test_fast_math_probe_runner_requires_accepted_witnesses(self) -> None:
+        ir = b"define float @probe() {\n  ret float 1.0\n}\n"
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory)
+            for lane in ("reference", "candle"):
+                witness = evidence / "fast-math-probe-evidence" / f"fast-math-probe-{lane}" / "witness"
+                witness.mkdir(parents=True)
+                record = {
+                    "kind": "compilation",
+                    "request": f"fast-math-probe-{lane}",
+                    "verdict": "accepted",
+                }
+                (witness / "1-record.json").write_text(json.dumps(record), encoding="utf-8")
+            with (
+                mock.patch.object(
+                    COLLECTOR,
+                    "fast_math_probe_arguments",
+                    return_value=("--emit=llvm-ir", "-o", "-", "probe.rs"),
+                ),
+                mock.patch.object(
+                    COLLECTOR.subprocess,
+                    "run",
+                    return_value=mock.Mock(returncode=0, stdout=ir, stderr=b""),
+                ),
+            ):
+                entries = COLLECTOR.run_fast_math_probes("/reviewed/rustc", Path("/checkout"), evidence / "fast-math-probe-evidence")
+        self.assertEqual(len(entries), 2)
+        for entry in entries:
+            with self.subTest(lane=entry["lane"]):
+                self.assertEqual(entry["assertion"], "absent")
+                self.assertEqual(entry["artifact"], COLLECTOR.FAST_MATH_PROBE_ARTIFACT)
+                self.assertEqual(len(entry["witness_digest"]), 64)
+
+    def test_capability_vector_records_present_and_missing_keys_per_backend(self) -> None:
+        def sysctl_side_effect(arguments, **_kwargs):
+            key = arguments[-1]
+            if key == "hw.optional.arm.FEAT_I8MM":
+                raise COLLECTOR.ToolError(f"unknown oid: {key}")
+            if key == "hw.optional.neon":
+                return "1\n"
+            return "1"
+
+        with mock.patch.object(COLLECTOR, "run_capture", side_effect=sysctl_side_effect):
+            entries = COLLECTOR.run_capability_probes(Path("/checkout"))
+        self.assertEqual(len(entries), 2)
+        backends = {entry["backend"] for entry in entries}
+        self.assertEqual(
+            backends,
+            {"reference_scalar_backend", "candle_cpu_apple_aarch64_backend"},
+        )
+        for entry in entries:
+            with self.subTest(backend=entry["backend"]):
+                capabilities = entry["capabilities"]
+                self.assertEqual(len(capabilities), len(COLLECTOR.CAPABILITY_KEYS))
+                self.assertEqual(capabilities["hw.optional.neon"], "present")
+                self.assertEqual(capabilities["hw.optional.arm.FEAT_I8MM"], "not_present")
+                self.assertEqual(len(entry["vector_digest"]), 64)
+        reference_entry = next(e for e in entries if e["lane"] == "reference")
+        candle_entry = next(e for e in entries if e["lane"] == "candle")
+        self.assertNotEqual(reference_entry["vector_digest"], candle_entry["vector_digest"])
+
 
 class ControlAndRepeatabilityTests(unittest.TestCase):
     """The retained generic-only control and three-run repeatability evidence."""

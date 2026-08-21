@@ -61,6 +61,27 @@ FMA_PROBE_LANES = (
     ("reference", POLICY_REFERENCE),
     ("candle", POLICY_CANDLE),
 )
+FAST_MATH_PROBE_PROTOCOL = "fast-math-absence-v0"
+FAST_MATH_PROBE_ARTIFACT = "fma_contraction_source"
+FAST_MATH_FORBIDDEN_TOKENS = ("afn", "arcp", "contract", "fast", "ninf", "nnan", "nsz", "reassoc")
+CAPABILITY_PROBE_PROTOCOL = "capability-vector-dispatch-v0"
+CAPABILITY_KEYS = (
+    "hw.optional.neon",
+    "hw.optional.arm.FEAT_FP16",
+    "hw.optional.arm.FEAT_AES",
+    "hw.optional.arm.FEAT_PMULL",
+    "hw.optional.arm.FEAT_SHA1",
+    "hw.optional.arm.FEAT_SHA256",
+    "hw.optional.arm.FEAT_SHA3",
+    "hw.optional.arm.FEAT_SHA512",
+    "hw.optional.arm.FEAT_BF16",
+    "hw.optional.arm.FEAT_I8MM",
+    "hw.optional.armv8_1_atomics",
+)
+CAPABILITY_BACKENDS = (
+    ("reference", "reference_scalar_backend"),
+    ("candle", "candle_cpu_apple_aarch64_backend"),
+)
 
 
 class ControlledBuildError(Exception):
@@ -986,6 +1007,141 @@ def run_fma_probes(rustc: str, checkout: Path, evidence_directory: Path) -> list
     return entries
 
 
+def fast_math_probe_arguments(lane_policy: str) -> tuple[str, ...]:
+    """Return the fixed LLVM-IR probe argv for one reviewed lane policy."""
+
+    if lane_policy == POLICY_CANDLE:
+        codegen = ("-C", "target-cpu=generic", "-C", "target-feature=+fp16")
+        target = ("--target", CANDLE_TARGET)
+    elif lane_policy == POLICY_REFERENCE:
+        codegen = ("-C", "target-cpu=generic")
+        target = ()
+    else:
+        raise ControlledBuildError("probe compile requires a reviewed lane policy")
+    return (
+        "--crate-name",
+        FMA_PROBE_CRATE_NAME,
+        "--crate-type=lib",
+        "--edition=2021",
+        *target,
+        "-C",
+        "opt-level=2",
+        "-C",
+        "debug-assertions=off",
+        *codegen,
+        "--emit=llvm-ir",
+        "-o",
+        "-",
+        str(ROOT / "tools/w1_1b_probe_sources/fma_contraction_v0.rs"),
+    )
+
+
+def classify_fast_math_ir(ir: str) -> dict[str, str]:
+    """Assert the absence of fast-math reassociation attributes in pinned IR."""
+
+    forbidden = {
+        token
+        for token in FAST_MATH_FORBIDDEN_TOKENS
+        if any(
+            f' float {token}' in line
+            or f'<{token}' in line
+            or f' {token} ' in line
+            or f'"{token}"' in line
+            for line in ir.splitlines()
+        )
+    }
+    return {
+        FAST_MATH_PROBE_ARTIFACT: "present" if forbidden else "absent"
+    }
+
+
+def run_fast_math_probes(rustc: str, checkout: Path, evidence_directory: Path) -> list[dict[str, object]]:
+    """Compile the reviewed artifact under each witnessed lane and assert absence."""
+
+    entries: list[dict[str, object]] = []
+    for lane_name, lane_policy in FMA_PROBE_LANES:
+        request = f"fast-math-probe-{lane_name}"
+        witness_dir = evidence_directory / request / "witness"
+        witness_dir.mkdir(parents=True, exist_ok=True)
+        environment = tool_query_environment()
+        environment.update(
+            {
+                "RUSTC_WRAPPER": str(SCRIPT),
+                "RUSTC_WORKSPACE_WRAPPER": str(SCRIPT),
+                WITNESS_MARKER: "1",
+                WITNESS_DIRECTORY: str(witness_dir),
+                WITNESS_REQUEST: request,
+                WITNESS_RUSTC: rustc,
+                WITNESS_POLICY: lane_policy,
+            }
+        )
+        arguments = [rustc, *fast_math_probe_arguments(lane_policy)]
+        try:
+            completed = subprocess.run(
+                [str(SCRIPT), *arguments],
+                check=False,
+                cwd=checkout,
+                env=environment,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        except OSError as error:
+            raise CargoFailure(
+                f"could not execute the {lane_name} fast-math probe: {error.strerror}"
+            ) from error
+        if completed.returncode != 0:
+            raise CargoFailure(f"fixed {lane_name} fast-math probe failed with exit status {completed.returncode}")
+        records = read_request_records(witness_dir, request)
+        if not records or any(record.get("verdict") != "accepted" for record in records):
+            raise CargoFailure(f"fixed {lane_name} fast-math probe lacks accepted witness evidence")
+        ir = completed.stdout.decode("utf-8", errors="strict")
+        assertion = classify_fast_math_ir(ir)
+        entries.append(
+            {
+                "lane": lane_name,
+                "protocol": FAST_MATH_PROBE_PROTOCOL,
+                "artifact": FAST_MATH_PROBE_ARTIFACT,
+                "assertion": assertion[FAST_MATH_PROBE_ARTIFACT],
+                "witness_digest": digest_bytes(
+                    json.dumps(records, sort_keys=True, separators=(",", ":")).encode()
+                ),
+            }
+        )
+    return entries
+
+
+def run_capability_probes(checkout: Path) -> list[dict[str, object]]:
+    """Record the stable OS capability surface and digest it per backend."""
+
+    sysctl_tool = resolve_system_command("sysctl")
+    readings: dict[str, str] = {}
+    for key in CAPABILITY_KEYS:
+        try:
+            value = run_capture(
+                [sysctl_tool.path, "-n", key], cwd=checkout, environment=tool_query_environment()
+            )
+        except ToolError:
+            value = ""
+        readings[key] = "present" if value.strip() == "1" else "not_present"
+    entries: list[dict[str, object]] = []
+    for lane_name, backend_label in CAPABILITY_BACKENDS:
+        record = {
+            "backend": backend_label,
+            "capabilities": dict(readings),
+            "protocol": CAPABILITY_PROBE_PROTOCOL,
+        }
+        entries.append(
+            {
+                "lane": lane_name,
+                **record,
+                "vector_digest": digest_bytes(
+                    json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
+                ),
+            }
+        )
+    return entries
+
+
 def run_controlled_build() -> Path:
     """Collect a fresh local record for the fixed reference and Candle candidates."""
 
@@ -1063,6 +1219,12 @@ def run_controlled_build() -> Path:
         report["fma_contraction_probes"] = run_fma_probes(
             rustc, checkout, report_directory / "fma-probe-evidence"
         )
+        stage = "fast-math-probe"
+        report["fast_math_probes"] = run_fast_math_probes(
+            rustc, checkout, report_directory / "fast-math-probe-evidence"
+        )
+        stage = "capability-probe"
+        report["capability_vectors"] = run_capability_probes(checkout)
         report["outcome"] = "evidence-collected"
     except ControlledBuildError as error:
         report["failure_stage"] = stage
