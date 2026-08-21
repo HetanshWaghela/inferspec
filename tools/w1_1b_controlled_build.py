@@ -880,7 +880,7 @@ def write_report(path: Path, report: Mapping[str, object]) -> None:
     path.write_text(json.dumps(report, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
 
 
-def fma_probe_arguments(lane_policy: str) -> tuple[str, ...]:
+def fma_probe_arguments(lane_policy: str, checkout: Path) -> tuple[str, ...]:
     """Return the fixed probe compile argv for one reviewed lane policy."""
 
     if lane_policy == POLICY_CANDLE:
@@ -905,7 +905,7 @@ def fma_probe_arguments(lane_policy: str) -> tuple[str, ...]:
         "--emit=asm",
         "-o",
         "-",
-        str(ROOT / "tools/w1_1b_probe_sources/fma_contraction_v0.rs"),
+        str(checkout / "tools/w1_1b_probe_sources/fma_contraction_v0.rs"),
     )
 
 
@@ -973,7 +973,7 @@ def run_fma_probes(rustc: str, checkout: Path, evidence_directory: Path) -> list
                 WITNESS_POLICY: lane_policy,
             }
         )
-        arguments = [rustc, *fma_probe_arguments(lane_policy)]
+        arguments = [rustc, *fma_probe_arguments(lane_policy, checkout)]
         try:
             completed = subprocess.run(
                 [str(SCRIPT), *arguments],
@@ -1007,7 +1007,7 @@ def run_fma_probes(rustc: str, checkout: Path, evidence_directory: Path) -> list
     return entries
 
 
-def fast_math_probe_arguments(lane_policy: str) -> tuple[str, ...]:
+def fast_math_probe_arguments(lane_policy: str, checkout: Path) -> tuple[str, ...]:
     """Return the fixed LLVM-IR probe argv for one reviewed lane policy."""
 
     if lane_policy == POLICY_CANDLE:
@@ -1032,7 +1032,7 @@ def fast_math_probe_arguments(lane_policy: str) -> tuple[str, ...]:
         "--emit=llvm-ir",
         "-o",
         "-",
-        str(ROOT / "tools/w1_1b_probe_sources/fma_contraction_v0.rs"),
+        str(checkout / "tools/w1_1b_probe_sources/fma_contraction_v0.rs"),
     )
 
 
@@ -1075,7 +1075,7 @@ def run_fast_math_probes(rustc: str, checkout: Path, evidence_directory: Path) -
                 WITNESS_POLICY: lane_policy,
             }
         )
-        arguments = [rustc, *fast_math_probe_arguments(lane_policy)]
+        arguments = [rustc, *fast_math_probe_arguments(lane_policy, checkout)]
         try:
             completed = subprocess.run(
                 [str(SCRIPT), *arguments],

@@ -339,11 +339,12 @@ class FmaProbeTests(unittest.TestCase):
         )
 
     def test_probe_arguments_match_the_reviewed_lane_policies(self) -> None:
-        reference = COLLECTOR.fma_probe_arguments(COLLECTOR.POLICY_REFERENCE)
+        checkout = Path("/reviewed-checkout")
+        reference = COLLECTOR.fma_probe_arguments(COLLECTOR.POLICY_REFERENCE, checkout)
         self.assertNotIn("--target", reference)
         self.assertIn("target-cpu=generic", reference)
         self.assertNotIn("target-feature=+fp16", " ".join(reference))
-        candle = COLLECTOR.fma_probe_arguments(COLLECTOR.POLICY_CANDLE)
+        candle = COLLECTOR.fma_probe_arguments(COLLECTOR.POLICY_CANDLE, checkout)
         self.assertEqual(candle[candle.index("--target") + 1], COLLECTOR.CANDLE_TARGET)
         self.assertIn("target-cpu=generic", candle)
         self.assertIn("target-feature=+fp16", candle)
@@ -352,8 +353,9 @@ class FmaProbeTests(unittest.TestCase):
                 self.assertEqual(arguments[arguments.index("--crate-name") + 1], COLLECTOR.FMA_PROBE_CRATE_NAME)
                 self.assertIn("--emit=asm", arguments)
                 self.assertTrue(arguments[-1].endswith("fma_contraction_v0.rs"))
+                self.assertIn(str(checkout), arguments[-1])
         with self.assertRaises(COLLECTOR.ControlledBuildError):
-            COLLECTOR.fma_probe_arguments(COLLECTOR.POLICY_CANDLE_GENERIC_CONTROL)
+            COLLECTOR.fma_probe_arguments(COLLECTOR.POLICY_CANDLE_GENERIC_CONTROL, checkout)
 
     def test_classification_covers_every_fixed_class_from_real_sections(self) -> None:
         assembly = self.full_assembly()
@@ -435,14 +437,15 @@ class FmaProbeTests(unittest.TestCase):
                     COLLECTOR.run_fma_probes("/reviewed/rustc", Path("/checkout"), evidence / "fma-probe-evidence")
 
     def test_fast_math_ir_arguments_match_the_reviewed_lane_policies(self) -> None:
-        reference = COLLECTOR.fast_math_probe_arguments(COLLECTOR.POLICY_REFERENCE)
+        checkout = Path("/reviewed-checkout")
+        reference = COLLECTOR.fast_math_probe_arguments(COLLECTOR.POLICY_REFERENCE, checkout)
         self.assertIn("--emit=llvm-ir", reference)
         self.assertNotIn("--target", reference)
-        candle = COLLECTOR.fast_math_probe_arguments(COLLECTOR.POLICY_CANDLE)
+        candle = COLLECTOR.fast_math_probe_arguments(COLLECTOR.POLICY_CANDLE, checkout)
         self.assertEqual(candle[candle.index("--target") + 1], COLLECTOR.CANDLE_TARGET)
         self.assertIn("target-feature=+fp16", candle)
         with self.assertRaises(COLLECTOR.ControlledBuildError):
-            COLLECTOR.fast_math_probe_arguments(COLLECTOR.POLICY_CANDLE_GENERIC_CONTROL)
+            COLLECTOR.fast_math_probe_arguments(COLLECTOR.POLICY_CANDLE_GENERIC_CONTROL, checkout)
 
     def test_fast_math_absence_assertion_detects_reassociation_flags(self) -> None:
         clean = (
