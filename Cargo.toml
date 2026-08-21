@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "adapters/reference",
     "crates/cli",
+    "crates/closure",
     "crates/fixture",
     "crates/gen",
     "crates/normalize",

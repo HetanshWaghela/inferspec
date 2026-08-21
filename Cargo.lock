@@ -255,6 +255,16 @@ name = "inferspec-cli"
 version = "0.1.0"
 
 [[package]]
+name = "inferspec-closure"
+version = "0.1.0"
+dependencies = [
+ "inferspec-provenance",
+ "inferspec-schema",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "inferspec-fixture"
 version = "0.1.0"
 dependencies = [
