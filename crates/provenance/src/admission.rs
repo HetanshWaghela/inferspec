@@ -793,33 +793,9 @@ mod track2_tests {
             }
             .expect("one fact per controlled capture");
         }
-        // The real profile deliberately has no audited recursive closure, so
-        // no syntactic executable/loader prefix can advance it to fact
-        // matching.
-        let attestation = builder.finish().expect_err("closure evidence is absent");
-        assert!(matches!(
-            attestation,
-            AttestationBuildError::MissingClosureFormat
-        ));
-        let mut builder = begin_controlled_build_attestation(&provenance)
-            .expect("profile-bound controlled builder");
-        for fact in Fact::ALL {
-            match profile.expected_fact(fact) {
-                FactExpectation::Exact(EvidenceState::Recorded { digest }) => {
-                    builder.record_fact(fact, digest)
-                }
-                FactExpectation::Exact(EvidenceState::NotApplicable { basis }) => {
-                    builder.mark_fact_not_applicable(fact, basis)
-                }
-                FactExpectation::Exact(EvidenceState::Unavailable { reason }) => {
-                    builder.mark_fact_unavailable(fact, reason)
-                }
-                FactExpectation::MustBeRecorded => {
-                    builder.record_fact(fact, digest(&fact.to_string()))
-                }
-            }
-            .expect("one fact per controlled capture");
-        }
+        // The reviewed reference contract now exists, but a two-member fake
+        // prefix is not the measured four-component traversal; the builder
+        // still refuses to finish it as complete evidence.
         builder
             .set_closure_format(ClosureManifestFormat::AppleDyldV0)
             .expect("one fake closure format");
@@ -838,11 +814,12 @@ mod track2_tests {
         let malformed = builder
             .finish()
             .expect("complete fake closure evidence serializes");
+        // The fake traversal has too few members for the reviewed four-slot
+        // contract, so admission reports exactly which ordinal is missing
+        // rather than matching it.
         assert!(matches!(
             admit(&provenance, &malformed),
-            Err(AdmissionNoVerdict::ClosureUnavailable {
-                reason: UnavailableReason::AuditNotAccepted,
-            })
+            Err(AdmissionNoVerdict::ClosureMissing { ordinal: 2 })
         ));
     }
 
@@ -996,15 +973,25 @@ mod track2_tests {
                 crate::profile::BuildLane::CandleHostSupportGeneric,
             ]
         );
-        for profile in [reference, candle] {
-            assert_eq!(
-                profile.availability(),
-                crate::CandidateAvailability::RequiredFactUnavailable {
-                    fact: Fact::FmaContraction,
-                    reason: UnavailableReason::AuditNotAccepted,
-                }
-            );
-        }
+        // The reference profile flipped to recorded FMA/fast-math expectations
+        // with a reviewed closure contract, so its first remaining canonical
+        // blocker is the still-unaudited source-tree identity.
+        assert_eq!(
+            reference.availability(),
+            crate::CandidateAvailability::RequiredFactUnavailable {
+                fact: Fact::SourceTree,
+                reason: UnavailableReason::AuditNotAccepted,
+            }
+        );
+        // Candle stays fully closed (no reviewed closure contract yet) and
+        // reports its first canonical blocker identically.
+        assert_eq!(
+            candle.availability(),
+            crate::CandidateAvailability::RequiredFactUnavailable {
+                fact: Fact::SourceTree,
+                reason: UnavailableReason::AuditNotAccepted,
+            }
+        );
         let llama = inferspec_schema::ReviewedProfileId::parse("llama-cpp.paused.v0")
             .expect("llama profile ID is valid");
         assert!(matches!(

@@ -14,8 +14,9 @@ use inferspec_schema::{
 use thiserror::Error;
 
 use crate::{
-    ClosureComponentKind, ClosureManifestFormat, EvidenceState, Fact, NonApplicabilityBasis,
-    UnavailableReason,
+    ClosureComponentKind, ClosureManifestFormat, EvidenceState, Fact, FastMathAbsenceAssertion,
+    FastMathAbsenceProbeV0, FmaContractionClass, FmaContractionProbeV0, FmaProbeClass,
+    NonApplicabilityBasis, ProbeError, UnavailableReason,
 };
 
 // These bytes are deliberately embedded from the checked-in, build-relevant
@@ -31,6 +32,65 @@ const REFERENCE_BUILD_REQUEST: &[u8] =
     b"cargo build --locked --package inferspec-reference-adapter";
 const CANDLE_BUILD_REQUEST: &[u8] =
     b"cargo test --locked --manifest-path adapters/candle/Cargo.toml --all-features --target aarch64-apple-darwin";
+
+// Reviewed W1.1b reference-profile probe measurements, recorded from the
+// accepted auditable proofs procedure. Each constant is the measured
+// classification vector from the witnessed controlled-build lane; the digest
+// is derived through the tested probe vocabulary rather than pasted as opaque
+// hex, so the reviewed measurement itself stays readable and the recipe stays
+// enforced by tests.
+//
+// Reference lane (2026-08-21 evidence run, revision 09b8a5b): only the
+// explicit `mul_add` anchor contracted; every plain expression kept separate
+// multiply/add; no fast-math reassociation attribute appeared.
+//
+// Candle deliberately remains fully closed: its FMA/fast-math measurements
+// exist in the same evidence run, but its reviewed closure contract does not,
+// and a profile flips every gate as one set or not at all.
+const REFERENCE_FMA_CONTRACTION_V0: [(FmaProbeClass, FmaContractionClass); 5] = [
+    (
+        FmaProbeClass::ExplicitMulAdd,
+        FmaContractionClass::Contracted,
+    ),
+    (
+        FmaProbeClass::FusedExpression,
+        FmaContractionClass::NotContracted,
+    ),
+    (
+        FmaProbeClass::MixedProducts,
+        FmaContractionClass::NotContracted,
+    ),
+    (
+        FmaProbeClass::SquareThenAdd,
+        FmaContractionClass::NotContracted,
+    ),
+    (
+        FmaProbeClass::ChainedProducts,
+        FmaContractionClass::NotContracted,
+    ),
+];
+const REFERENCE_FAST_MATH_ABSENCE_V0: FastMathAbsenceAssertion = FastMathAbsenceAssertion::Absent;
+
+fn reviewed_fma_digest(
+    measured: [(FmaProbeClass, FmaContractionClass); 5],
+) -> Result<BlobDigest, ProbeError> {
+    let mut probe = FmaContractionProbeV0::new();
+    for (class, classification) in measured {
+        probe.record(class, classification)?;
+    }
+    probe.finish()
+}
+
+fn reviewed_fast_math_digest(
+    assertion: FastMathAbsenceAssertion,
+) -> Result<BlobDigest, ProbeError> {
+    let mut probe = FastMathAbsenceProbeV0::new();
+    probe.record(
+        crate::FastMathProbeArtifact::FmaContractionSource,
+        assertion,
+    )?;
+    probe.finish()
+}
 
 /// Why a source-controlled candidate cannot presently become a trusted subject.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,13 +242,16 @@ impl ReviewedExecutionProfile {
 
     /// Returns the present fail-closed availability of this profile.
     ///
-    /// Both initial real candidates deliberately report unavailable because
-    /// FMA contraction and fast-math evidence have not received an auditable
-    /// proof. `AvailableForEvidence` would still require a fresh local
-    /// attestation and later W1.2 launch binding.
+    /// The scan covers every required fact in canonical order: the first
+    /// source-controlled exact-unavailable expectation names the current
+    /// admission blocker. After the W1.1b probe flip the reference profile
+    /// still reports unavailable through its not-yet-audited source-tree and
+    /// compiler identities, and Candle additionally through its unmeasured
+    /// FMA/fast-math evidence. `AvailableForEvidence` would still require a
+    /// fresh local attestation and later W1.2 launch binding.
     #[must_use]
     pub fn availability(&self) -> CandidateAvailability {
-        for fact in [Fact::FmaContraction, Fact::FastMath] {
+        for fact in Fact::ALL {
             if let FactExpectation::Exact(EvidenceState::Unavailable { reason }) =
                 self.expected_fact(fact)
             {
@@ -321,11 +384,30 @@ fn source_requirements(kind: ProfileKind) -> ExecutionRequirements {
 
 fn closure_contract(kind: ProfileKind) -> Option<ProfileClosureContract> {
     match kind {
-        // The initial real profiles have no reviewed recursive loader closure.
-        // Do not encode an executable-plus-loader prefix as if it were a
-        // complete closure: admission must report it unavailable until a
-        // source-controlled resolver records every resolved component.
-        ProfileKind::ReferenceScalar | ProfileKind::CandleAppleAarch64 => None,
+        // The reference adapter's reviewed Apple dyld v0 traversal, measured
+        // on the 2026-08-21 evidence run against the locally built adapter:
+        // the executable, its two declared system libraries, and the declared
+        // dynamic loader, in reviewed traversal order.
+        ProfileKind::ReferenceScalar => Some(ProfileClosureContract {
+            format: ClosureManifestFormat::AppleDyldV0,
+            components: vec![
+                ProfileClosureComponent {
+                    kind: ClosureComponentKind::Executable,
+                },
+                ProfileClosureComponent {
+                    kind: ClosureComponentKind::OrdinaryLibrary,
+                },
+                ProfileClosureComponent {
+                    kind: ClosureComponentKind::OrdinaryLibrary,
+                },
+                ProfileClosureComponent {
+                    kind: ClosureComponentKind::DynamicLoader,
+                },
+            ],
+        }),
+        // Candle has no reviewed recursive closure yet; admission must keep
+        // reporting it unavailable until a measured contract is recorded.
+        ProfileKind::CandleAppleAarch64 => None,
         #[cfg(test)]
         ProfileKind::SyntheticContract => Some(ProfileClosureContract {
             format: ClosureManifestFormat::SyntheticV0,
@@ -358,14 +440,35 @@ fn expected_fact(kind: ProfileKind, fact: Fact) -> FactExpectation {
                 NonApplicabilityBasis::NoNativeComponent,
             ))
         }
-        Fact::FmaContraction
-        | Fact::FastMath
-        | Fact::RustCompiler
-        | Fact::SourceTree
-        | Fact::NativeIsa
-        | Fact::NativeToolchain => FactExpectation::Exact(EvidenceState::unavailable(
-            UnavailableReason::AuditNotAccepted,
-        )),
+        Fact::FmaContraction | Fact::FastMath => {
+            match kind {
+                // Flipped as one set with the reviewed reference closure
+                // contract after the 2026-08-21 witnessed evidence run.
+                ProfileKind::ReferenceScalar => {
+                    let digest = match fact {
+                        Fact::FmaContraction => reviewed_fma_digest(REFERENCE_FMA_CONTRACTION_V0),
+                        _ => reviewed_fast_math_digest(REFERENCE_FAST_MATH_ABSENCE_V0),
+                    }
+                    .expect("source-controlled reference probe measurement must canonicalize");
+                    FactExpectation::Exact(EvidenceState::recorded(digest))
+                }
+                // Candle's closure contract is still unreviewed, so its gates
+                // stay closed as a set until its own flip decision.
+                ProfileKind::CandleAppleAarch64 => FactExpectation::Exact(
+                    EvidenceState::unavailable(UnavailableReason::AuditNotAccepted),
+                ),
+                #[cfg(test)]
+                // The synthetic control pins every non-local fact as recorded.
+                ProfileKind::SyntheticContract => FactExpectation::Exact(EvidenceState::recorded(
+                    reviewed_identity(kind, fact_label(fact)),
+                )),
+            }
+        }
+        Fact::RustCompiler | Fact::SourceTree | Fact::NativeIsa | Fact::NativeToolchain => {
+            FactExpectation::Exact(EvidenceState::unavailable(
+                UnavailableReason::AuditNotAccepted,
+            ))
+        }
         Fact::Executable | Fact::RuntimeDispatch => FactExpectation::MustBeRecorded,
         Fact::Backend
         | Fact::RequestedRustIsa
