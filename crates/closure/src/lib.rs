@@ -227,24 +227,36 @@ impl ResolutionTarget {
     }
 }
 
-/// Captures the safe BLAKE3 identity of one regular non-symlink component.
-fn component_identity(path: &Path) -> Result<(BlobDigest, ClosureStatus), ResolverError> {
+/// Captures one regular non-symlink component's identity and bytes in a
+/// single read.
+///
+/// Hashing and parsing must observe the same bytes: reading twice would let a
+/// concurrent replacement slip a different image past the identity check. The
+/// post-read re-stat closes the remaining swap window by failing the read as
+/// [`ClosureStatus::Unverifiable`] instead of trusting either observation.
+fn component_identity(path: &Path) -> Result<(BlobDigest, ClosureStatus, Vec<u8>), ResolverError> {
     let metadata = fs::symlink_metadata(path).map_err(|_| ResolverError::SubjectNotRegularFile)?;
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         return Ok((
             BlobDigest::digest(path.as_os_str().as_encoded_bytes()),
             ClosureStatus::Symlink,
+            Vec::new(),
         ));
     }
     let contents = fs::read(path).map_err(|_| ResolverError::SubjectNotRegularFile)?;
     // Re-stat after reading so a swap during hashing cannot pass silently.
     let after = fs::symlink_metadata(path).map_err(|_| ResolverError::SubjectNotRegularFile)?;
     if after.file_type().is_symlink() || after.len() != contents.len() as u64 {
-        return Ok((BlobDigest::digest(&contents), ClosureStatus::Unverifiable));
+        return Ok((
+            BlobDigest::digest(&contents),
+            ClosureStatus::Unverifiable,
+            contents,
+        ));
     }
     Ok((
         BlobDigest::digest(&contents),
         ClosureStatus::RegularNonSymlink,
+        contents,
     ))
 }
 
@@ -298,7 +310,7 @@ impl<'a> AppleDyldV0Resolver<'a> {
         let mut members: Vec<ResolvedMember> = Vec::new();
         let mut seen: BTreeSet<BlobDigest> = BTreeSet::new();
 
-        let (subject_digest, subject_status) = component_identity(self.subject)?;
+        let (subject_digest, subject_status, subject_bytes) = component_identity(self.subject)?;
         members.push(ResolvedMember {
             kind: ClosureComponentKind::Executable,
             status: subject_status,
@@ -306,8 +318,6 @@ impl<'a> AppleDyldV0Resolver<'a> {
         });
         seen.insert(subject_digest);
 
-        let subject_bytes =
-            fs::read(self.subject).map_err(|_| ResolverError::SubjectNotRegularFile)?;
         let table = parse_load_commands(&subject_bytes)?;
 
         let mut queue: Vec<DeclaredDependency> = table.dependencies;
@@ -322,11 +332,12 @@ impl<'a> AppleDyldV0Resolver<'a> {
             let dependency = &queue[index];
             index += 1;
             let found_path = Self::resolve_dependency(dependency, &subject_directory, &rpaths)?;
-            let (identity, status) = match &found_path {
+            let (identity, status, bytes) = match &found_path {
                 Some(path) => component_identity(path)?,
                 None => (
                     BlobDigest::digest(dependency.target.as_bytes()),
                     ClosureStatus::Missing,
+                    Vec::new(),
                 ),
             };
             if seen.insert(identity) {
@@ -338,8 +349,6 @@ impl<'a> AppleDyldV0Resolver<'a> {
                 if let Some(path) = found_path
                     && status == ClosureStatus::RegularNonSymlink
                 {
-                    let bytes =
-                        fs::read(&path).map_err(|_| ResolverError::SubjectNotRegularFile)?;
                     enqueue_nested(&mut queue, &mut rpaths, &path, &bytes, &subject_directory)?;
                 }
             }
@@ -347,7 +356,7 @@ impl<'a> AppleDyldV0Resolver<'a> {
 
         let resolved_loader = match loader.as_deref().map(PathBuf::from).as_ref() {
             Some(loader_path) => {
-                let (identity, status) = component_identity(loader_path)?;
+                let (identity, status, _) = component_identity(loader_path)?;
                 seen.insert(identity).then_some(ResolvedMember {
                     kind: ClosureComponentKind::DynamicLoader,
                     status,
@@ -478,10 +487,14 @@ impl ResolvedClosure {
         self.members.len() + usize::from(self.loader.is_some())
     }
 
-    /// Returns whether no component beyond the subject was recorded.
+    /// Returns whether the traversal recorded nothing at all.
+    ///
+    /// A resolved closure always contains the subject member, so this is
+    /// structurally false; it exists so `len()`/`is_empty()` stay a coherent
+    /// pair for callers.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        false
+        self.len() == 0
     }
 
     /// Assembles the reviewed closure through the production builder.
