@@ -973,22 +973,20 @@ mod track2_tests {
                 crate::profile::BuildLane::CandleHostSupportGeneric,
             ]
         );
-        // The reference profile flipped to recorded FMA/fast-math expectations
-        // with a reviewed closure contract, so its first remaining canonical
-        // blocker is the still-unaudited source-tree identity.
+        // After the source/compiler-probes flip the reference profile has no
+        // unavailable fact left: SourceTree is freshly recorded and the
+        // compiler identity is a reviewed expectation. Evidence-gathering is
+        // still gated by fresh capture and W1.2's launch binding.
         assert_eq!(
             reference.availability(),
-            crate::CandidateAvailability::RequiredFactUnavailable {
-                fact: Fact::SourceTree,
-                reason: UnavailableReason::AuditNotAccepted,
-            }
+            crate::CandidateAvailability::AvailableForEvidence
         );
-        // Candle stays fully closed (no reviewed closure contract yet) and
-        // reports its first canonical blocker identically.
+        // Candle's closure contract is still unreviewed, so its first
+        // canonical blocker is the native-toolchain fact itself.
         assert_eq!(
             candle.availability(),
             crate::CandidateAvailability::RequiredFactUnavailable {
-                fact: Fact::SourceTree,
+                fact: Fact::NativeToolchain,
                 reason: UnavailableReason::AuditNotAccepted,
             }
         );

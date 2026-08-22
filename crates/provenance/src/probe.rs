@@ -596,6 +596,41 @@ impl CapabilityVectorDispatchProbeV0 {
     }
 }
 
+/// The reviewed Rust-compiler identity protocol identifier.
+pub const RUST_COMPILER_IDENTITY_PROTOCOL_V0: &str = "rustc-version-host-v0";
+
+#[derive(Serialize)]
+struct RustCompilerIdentityRecordV0<'a> {
+    protocol: &'static str,
+    version: &'a str,
+    host: &'a str,
+}
+
+/// Digests the canonical pinned-compiler identity from `rustc -Vv` output.
+///
+/// The reviewed expectation binds the exact compiler version line and host
+/// triple — what "same compiler" means under a pinned channel — rather than
+/// the machine-local rustup-managed binary bytes. The version line is the
+/// full `rustc -V` form including the commit hash, so any toolchain update
+/// changes the identity and forces a reviewed registry commit.
+///
+/// # Errors
+///
+/// Returns [`ProbeError::Canonicalization`] when the canonical record cannot
+/// be serialized.
+pub fn rust_compiler_identity_v0(
+    version_line: &str,
+    host_triple: &str,
+) -> Result<BlobDigest, ProbeError> {
+    let record = RustCompilerIdentityRecordV0 {
+        protocol: RUST_COMPILER_IDENTITY_PROTOCOL_V0,
+        version: version_line.trim(),
+        host: host_triple.trim(),
+    };
+    let bytes = canonical_json::to_vec(&record).map_err(|_| ProbeError::Canonicalization)?;
+    Ok(BlobDigest::digest(&bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -909,5 +944,43 @@ mod tests {
         }
         assert!(DeclaredBackendIdentity::from_label("reference_scalar_backend").is_some());
         assert!(DeclaredBackendIdentity::from_label("nonsense").is_none());
+    }
+
+    #[test]
+    fn rust_compiler_identity_recipe_is_the_documented_canonical_bytes() {
+        let identity = rust_compiler_identity_v0(
+            "rustc 1.94.0 (4a4ef493e 2026-03-02)",
+            "aarch64-apple-darwin",
+        )
+        .expect("pinned toolchain identity canonicalizes");
+        // Independently computed over the exact documented canonical bytes.
+        let expected = BlobDigest::digest(
+            br#"{"host":"aarch64-apple-darwin","protocol":"rustc-version-host-v0","version":"rustc 1.94.0 (4a4ef493e 2026-03-02)"}"#,
+        );
+        assert_eq!(identity, expected);
+        assert_eq!(
+            identity.to_string(),
+            "af7d322e6c7c1eabbfd90accc757bec57a88e106ed6a2971a75e6f864ab65afb"
+        );
+
+        // Surrounding whitespace is trimmed; content differences are not.
+        assert_eq!(
+            rust_compiler_identity_v0(
+                "  rustc 1.94.0 (4a4ef493e 2026-03-02)\n",
+                " aarch64-apple-darwin ",
+            )
+            .expect("trimmed identity canonicalizes"),
+            identity
+        );
+        let other_version = rust_compiler_identity_v0(
+            "rustc 1.95.0 (0000000000 2026-06-01)",
+            "aarch64-apple-darwin",
+        )
+        .expect("other version canonicalizes");
+        assert_ne!(other_version, identity);
+        let other_host =
+            rust_compiler_identity_v0("rustc 1.94.0 (4a4ef493e 2026-03-02)", "x86_64-apple-darwin")
+                .expect("other host canonicalizes");
+        assert_ne!(other_host, identity);
     }
 }

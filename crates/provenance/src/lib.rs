@@ -34,7 +34,7 @@ pub use probe::{
     CapabilityVectorDispatchProbeV0, CapabilityVectorKey, DeclaredBackendIdentity,
     FAST_MATH_PROBE_PROTOCOL_V0, FMA_PROBE_PROTOCOL_V0, FastMathAbsenceAssertion,
     FastMathAbsenceProbeV0, FastMathProbeArtifact, FmaContractionClass, FmaContractionProbeV0,
-    FmaProbeClass, ProbeError,
+    FmaProbeClass, ProbeError, RUST_COMPILER_IDENTITY_PROTOCOL_V0, rust_compiler_identity_v0,
 };
 pub use profile::{
     CandidateAvailability, RegistryError, ReviewedExecutionProfile, reviewed_profile,

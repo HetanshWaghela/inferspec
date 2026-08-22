@@ -1,6 +1,6 @@
 # W1.1b source-tree and compiler probe plane
 
-- **Status:** Proposed successor to W1.1b auditable proofs
+- **Status:** Accepted scoped successor to W1.1b auditable proofs
 - **Task:** `W1.1b` successor scope
 - **Companion to:** [`w1-1b-auditable-proofs.md`](w1-1b-auditable-proofs.md)
 - **Governing source:** [`inferspec_final_flexible_plan.md`](../inferspec_final_flexible_plan.md)

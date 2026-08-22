@@ -16,7 +16,7 @@ use thiserror::Error;
 use crate::{
     ClosureComponentKind, ClosureManifestFormat, EvidenceState, Fact, FastMathAbsenceAssertion,
     FastMathAbsenceProbeV0, FmaContractionClass, FmaContractionProbeV0, FmaProbeClass,
-    NonApplicabilityBasis, ProbeError, UnavailableReason,
+    NonApplicabilityBasis, ProbeError, UnavailableReason, rust_compiler_identity_v0,
 };
 
 // These bytes are deliberately embedded from the checked-in, build-relevant
@@ -70,6 +70,18 @@ const REFERENCE_FMA_CONTRACTION_V0: [(FmaProbeClass, FmaContractionClass); 5] = 
     ),
 ];
 const REFERENCE_FAST_MATH_ABSENCE_V0: FastMathAbsenceAssertion = FastMathAbsenceAssertion::Absent;
+
+// Reviewed pinned-compiler identity (rustc-version-host-v0): the exact
+// version line and host triple of the toolchain pinned by
+// rust-toolchain.toml. Derived through the tested probe vocabulary; a
+// toolchain bump changes this expectation via a reviewed commit.
+fn reviewed_rust_compiler_identity() -> BlobDigest {
+    rust_compiler_identity_v0(
+        "rustc 1.94.0 (4a4ef493e 2026-03-02)",
+        "aarch64-apple-darwin",
+    )
+    .expect("source-controlled compiler identity must canonicalize")
+}
 
 fn reviewed_fma_digest(
     measured: [(FmaProbeClass, FmaContractionClass); 5],
@@ -464,12 +476,32 @@ fn expected_fact(kind: ProfileKind, fact: Fact) -> FactExpectation {
                 )),
             }
         }
-        Fact::RustCompiler | Fact::SourceTree | Fact::NativeIsa | Fact::NativeToolchain => {
-            FactExpectation::Exact(EvidenceState::unavailable(
-                UnavailableReason::AuditNotAccepted,
-            ))
+        Fact::RustCompiler => {
+            match kind {
+                // Flipped per the accepted source/compiler probes successor:
+                // the pinned toolchain's version+host identity is a reviewed
+                // expectation; the on-disk binary stays machine-local.
+                ProfileKind::ReferenceScalar | ProfileKind::CandleAppleAarch64 => {
+                    FactExpectation::Exact(EvidenceState::recorded(
+                        reviewed_rust_compiler_identity(),
+                    ))
+                }
+                #[cfg(test)]
+                ProfileKind::SyntheticContract => FactExpectation::Exact(EvidenceState::recorded(
+                    reviewed_identity(kind, fact_label(Fact::RustCompiler)),
+                )),
+            }
         }
-        Fact::Executable | Fact::RuntimeDispatch => FactExpectation::MustBeRecorded,
+        // The archived committed tree is an inherently fresh local
+        // observation: the collector records it from its own archive, while
+        // immutability is enforced structurally (clean-tree and submodule
+        // rejection before archiving) rather than by a registry digest.
+        Fact::SourceTree | Fact::Executable | Fact::RuntimeDispatch => {
+            FactExpectation::MustBeRecorded
+        }
+        Fact::NativeIsa | Fact::NativeToolchain => FactExpectation::Exact(
+            EvidenceState::unavailable(UnavailableReason::AuditNotAccepted),
+        ),
         Fact::Backend
         | Fact::RequestedRustIsa
         | Fact::EffectiveRustIsa
