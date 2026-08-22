@@ -1,13 +1,12 @@
 # InferSpec execution plan — Gate A completion
 
-- **Status:** Revision 10 accepted for execution. W1.0, W1.1a, the W1.1b contract, and the
-  auditable-proofs implementation (reference-profile flip included) are complete; this revision
-  records that mechanism and keeps Candle closed pending its closure-contract design step. Every
-  later workstream, including W1.2 launch/replay mechanics, remains gated by §3 and §5. It
-  authorizes no product claim or trusted replay.
-- **Approval date:** 2026-08-21
-- **Evidence snapshot:** 2026-08-21
-- **Revision:** 10 — latest execution plan. See §10.
+- **Status:** Revision 11 accepted for execution. W1.0 through the W1.1b auditable-proofs
+  successors are complete: both real profiles flip as complete sets, with trusted admission
+  still fail-closed pending shared-cache component identity and W1.2 launch binding. Every
+  later workstream remains gated by §3 and §5. It authorizes no product claim or trusted replay.
+- **Approval date:** 2026-08-22
+- **Evidence snapshot:** 2026-08-22
+- **Revision:** 11 — latest execution plan. See §10.
 - **Owner:** InferSpec architect
 - **Governing source:** [`inferspec_final_flexible_plan.md`](inferspec_final_flexible_plan.md).
   That document remains normative. If this plan conflicts with it, the governing plan wins.
@@ -736,6 +735,20 @@ digest, or unavailable required field is not trusted admission.
 ---
 
 ## 10. Revision history
+
+**Revision 11 (2026-08-22)** — accepts and implements the two W1.1b successors:
+`decisions/w1-1b-candle-closure-contract.md` (bin-target closure subject, dedicated witnessed
+`cargo build --bin` lane, four-slot `AppleDyldV0` contract, explicit shared-cache consequence)
+and `decisions/w1-1b-source-compiler-probes.md` (`SourceTree` reclassified as an inherently
+fresh `MustBeRecorded` observation after the archive-digest design was found self-referential;
+`RustCompiler` bound to the reviewed version+host identity `rustc-version-host-v0`). Both real
+profiles now flip as complete sets: recorded FMA/fast-math expectations, measured four-component
+closure contracts, reviewed compiler identity. The collector records the fresh archive identity,
+compiler identity, and resolves the Candle bin closure through a resolver binary built from the
+same archived source. Trusted admission on macOS remains unreachable by design until a successor
+defines shared-cache component identity (both contracts record system libraries as honestly
+missing); Candle additionally remains blocked by its native-toolchain fact. No verdict,
+tolerance, replay surface, or Gate A claim changes.
 
 **Revision 10 (2026-08-21)** — records the auditable-proofs implementation as complete mechanism
 for the reference profile, with no new normative semantics beyond the accepted successor. The
