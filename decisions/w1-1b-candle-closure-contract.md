@@ -55,10 +55,23 @@ slot; "whatever cargo test happened to link" is not a reviewable identity.
    lane's.
 3. **Contract shape.** Four components, mirroring the measured reference traversal:
    `Executable, OrdinaryLibrary, OrdinaryLibrary, DynamicLoader` in `AppleDyldV0` format,
-   resolved by `crates/closure` with system libraries recorded honestly as `Missing`.
+   resolved by `crates/closure` with system libraries recorded honestly as `Missing`. Under the
+   collector's per-request target layout the subject lives at
+   `<request-target>/aarch64-apple-darwin/debug/inferspec-candle-adapter`.
 4. **Flip.** On acceptance, `candle.apple-aarch64.v0` flips as one set: recorded FMA/fast-math
    expectations (constants already derived from the witnessed run) plus this contract. No half
    flip.
+
+### Shared-cache consequence, stated explicitly
+
+On modern macOS the two declared system libraries do not exist as regular files — they are
+dyld-shared-cache-resident. The reviewed resolver therefore records them as `Missing`, and
+admission fail-closes on a missing component by design. Consequence: even after this flip and
+the source/compiler probes land, **trusted admission remains unreachable on macOS** until a
+successor defines shared-cache component identity (for example: cache-resident member identity
+derived from the booted cache's own metadata plus the declared install name). This record
+deliberately does not approximate that identity; naming it here puts W1.2-on-macOS's true
+prerequisite list on the record rather than leaving it to be discovered later.
 
 ## Nonclaims
 

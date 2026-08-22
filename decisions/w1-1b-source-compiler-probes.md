@@ -28,20 +28,29 @@ What each fact needs:
 
 ## Decision
 
-### Two new probe protocols, same framework
+### One new probe protocol; one fact reclassified as inherently local
 
-1. **Source-tree digest v0 (`source-tree-archive-v0`).**
-   Reviewed expectation = BLAKE3 over the exact archived-source tar bytes the collector
-   produces from the accepted revision. Observation path: the collector computes the digest of
-   its own archive output (it already materializes it); the report carries only the opaque
-   digest. Because the registry expectation is derived from committed inputs, any source change
-   produces a new expectation via a normal reviewed commit — no hand-pasted constants.
-2. **Rust compiler identity v0 (`rustc-file-identity-v0`).**
+1. **SourceTree becomes `MustBeRecorded` (reclassification, not a digest protocol).**
+   An earlier draft of this record proposed an archive-digest expectation. That is
+   self-referential and unimplementable: the expectation constant lives inside the reviewed
+   tree (`crates/provenance/src/profile.rs`), so "the digest of this revision's archive" would
+   have to be known before committing the very change that records it — and any later commit
+   invalidates it again. The registry also cannot derive it at runtime: reviewed-profile code
+   is pure embedded-input hashing and deliberately cannot invoke git.
+   Instead, `SourceTree` joins `Executable` and `RuntimeDispatch` as an inherently fresh local
+   observation recorded by the collector. Immutability is already enforced structurally —
+   clean-tree and submodule rejection before archiving, `git archive` of committed HEAD only,
+   and the existing `LockedInputs` pin over workspace and Candle lockfile bytes. The collector
+   continues to record the archive digest in its transient report for audit correlation; it
+   simply stops being an admission-matched expectation.
+2. **Rust compiler identity v0 (`rustc-version-host-v0`).**
    Reviewed expectation = BLAKE3 over `(rustc_version_string, host_triple)` as reported by
    `rustc -Vv` under the pinned `rust-toolchain.toml`. This is deliberately the *toolchain*
    identity, not the on-disk binary hash: the binary is machine-local (rustup-managed,
    re-downloadable) while the version+host pair is what "same compiler" means across machines
-   under a pinned channel. The collector already records both values.
+   under a pinned channel. The expected value depends on no tree bytes (checked against the
+   self-reference failure above), so a toolchain bump updates it through a normal reviewed
+   commit. The collector already records both values.
 
 Both follow the established flip procedure: measure once under the witnessed lane → review →
 record the expected digest constant in the registry → admission code unchanged.
@@ -56,13 +65,17 @@ verified-private-copy design before anything executes.
 ## Nonclaims
 
 No hermeticity, network/filesystem isolation, or cross-machine reproducibility claim. A matching
-compiler identity does not certify the binary's bytes; an archive digest does not make the tree
-hermetic — it binds evidence to one reviewed commit.
+compiler identity does not certify the binary's bytes; the structural source checks do not make
+the tree hermetic — they bind evidence to one reviewed commit. Reclassifying `SourceTree` as
+freshly recorded does not weaken immutability: the collector still refuses dirty trees,
+changed submodules, and untracked inputs before any evidence exists.
 
 ## Revisit trigger
 
 Any toolchain bump (would change compiler expectations), any move away from archive-based
 source binding, or any requirement to admit uncommitted work requires revisiting this record.
+The draft history of protocol 1 is retained deliberately: it documents why source-tree binding
+is structural rather than digest-based, so the design is not silently re-proposed.
 
 ## Owner and date
 
