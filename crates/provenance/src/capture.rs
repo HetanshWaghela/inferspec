@@ -346,12 +346,15 @@ mod tests {
     }
 
     #[test]
-    fn real_candle_profile_still_refuses_capture_without_a_reviewed_closure() {
-        let candle = ReviewedProfileId::parse("candle.apple-aarch64.v0")
-            .expect("bounded candle profile identifier");
-        let error = capture_attestation(&candle, &synthetic_observations(), &synthetic_closure())
-            .expect_err("candle has no reviewed closure contract yet in W1.1b");
-        assert_eq!(error, CaptureError::ClosureContractUnavailable);
+    fn real_profiles_reject_a_synthetic_format_closure() {
+        // Both reviewed contracts are AppleDyldV0 four-slot traversals; a
+        // synthetic-format closure cannot satisfy either.
+        for profile_id in ["reference.scalar.v0", "candle.apple-aarch64.v0"] {
+            let id = ReviewedProfileId::parse(profile_id).expect("bounded real profile identifier");
+            let error = capture_attestation(&id, &synthetic_observations(), &synthetic_closure())
+                .expect_err("synthetic closure violates the reviewed real contract");
+            assert_eq!(error, CaptureError::ClosureContractViolation);
+        }
     }
 
     #[test]

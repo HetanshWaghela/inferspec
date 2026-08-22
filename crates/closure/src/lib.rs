@@ -487,6 +487,23 @@ impl ResolvedClosure {
         self.members.len() + usize::from(self.loader.is_some())
     }
 
+    /// Returns opaque per-component report rows in traversal order.
+    ///
+    /// Each row carries the component kind, its safety status, and the
+    /// lowercase hex identity digest — no path, command, or authority.
+    #[must_use]
+    pub fn report_rows(&self) -> Vec<(ClosureComponentKind, ClosureStatus, String)> {
+        let mut rows: Vec<_> = self
+            .members
+            .iter()
+            .map(|member| (member.kind, member.status, member.identity.to_string()))
+            .collect();
+        if let Some(loader) = &self.loader {
+            rows.push((loader.kind, loader.status, loader.identity.to_string()));
+        }
+        rows
+    }
+
     /// Returns whether the traversal recorded nothing at all.
     ///
     /// A resolved closure always contains the subject member, so this is

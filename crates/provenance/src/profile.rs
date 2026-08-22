@@ -71,6 +71,33 @@ const REFERENCE_FMA_CONTRACTION_V0: [(FmaProbeClass, FmaContractionClass); 5] = 
 ];
 const REFERENCE_FAST_MATH_ABSENCE_V0: FastMathAbsenceAssertion = FastMathAbsenceAssertion::Absent;
 
+// Candle lane measurements from the same 2026-08-21 evidence run: identical
+// classification to the reference lane. Flipped together with the bin-target
+// closure contract per the candle closure-contract successor.
+const CANDLE_FMA_CONTRACTION_V0: [(FmaProbeClass, FmaContractionClass); 5] = [
+    (
+        FmaProbeClass::ExplicitMulAdd,
+        FmaContractionClass::Contracted,
+    ),
+    (
+        FmaProbeClass::FusedExpression,
+        FmaContractionClass::NotContracted,
+    ),
+    (
+        FmaProbeClass::MixedProducts,
+        FmaContractionClass::NotContracted,
+    ),
+    (
+        FmaProbeClass::SquareThenAdd,
+        FmaContractionClass::NotContracted,
+    ),
+    (
+        FmaProbeClass::ChainedProducts,
+        FmaContractionClass::NotContracted,
+    ),
+];
+const CANDLE_FAST_MATH_ABSENCE_V0: FastMathAbsenceAssertion = FastMathAbsenceAssertion::Absent;
+
 // Reviewed pinned-compiler identity (rustc-version-host-v0): the exact
 // version line and host triple of the toolchain pinned by
 // rust-toolchain.toml. Derived through the tested probe vocabulary; a
@@ -394,6 +421,11 @@ fn source_requirements(kind: ProfileKind) -> ExecutionRequirements {
     }
 }
 
+// The Option is load-bearing even though every current profile has a
+// contract: capture and admission fail closed on `None`, and a future
+// profile without a measured traversal must be expressible without changing
+// those call sites.
+#[expect(clippy::unnecessary_wraps)]
 fn closure_contract(kind: ProfileKind) -> Option<ProfileClosureContract> {
     match kind {
         // The reference adapter's reviewed Apple dyld v0 traversal, measured
@@ -417,9 +449,27 @@ fn closure_contract(kind: ProfileKind) -> Option<ProfileClosureContract> {
                 },
             ],
         }),
-        // Candle has no reviewed recursive closure yet; admission must keep
-        // reporting it unavailable until a measured contract is recorded.
-        ProfileKind::CandleAppleAarch64 => None,
+        // The Candle bin-target closure, accepted with the candle
+        // closure-contract successor: the same four-slot Apple dyld v0 shape,
+        // measured against the built inferspec-candle-adapter binary whose
+        // declared surface is identical in kind to the reference's.
+        ProfileKind::CandleAppleAarch64 => Some(ProfileClosureContract {
+            format: ClosureManifestFormat::AppleDyldV0,
+            components: vec![
+                ProfileClosureComponent {
+                    kind: ClosureComponentKind::Executable,
+                },
+                ProfileClosureComponent {
+                    kind: ClosureComponentKind::OrdinaryLibrary,
+                },
+                ProfileClosureComponent {
+                    kind: ClosureComponentKind::OrdinaryLibrary,
+                },
+                ProfileClosureComponent {
+                    kind: ClosureComponentKind::DynamicLoader,
+                },
+            ],
+        }),
         #[cfg(test)]
         ProfileKind::SyntheticContract => Some(ProfileClosureContract {
             format: ClosureManifestFormat::SyntheticV0,
@@ -454,21 +504,30 @@ fn expected_fact(kind: ProfileKind, fact: Fact) -> FactExpectation {
         }
         Fact::FmaContraction | Fact::FastMath => {
             match kind {
-                // Flipped as one set with the reviewed reference closure
-                // contract after the 2026-08-21 witnessed evidence run.
-                ProfileKind::ReferenceScalar => {
-                    let digest = match fact {
-                        Fact::FmaContraction => reviewed_fma_digest(REFERENCE_FMA_CONTRACTION_V0),
-                        _ => reviewed_fast_math_digest(REFERENCE_FAST_MATH_ABSENCE_V0),
+                // Flipped as one set with the reviewed closure contracts after
+                // the 2026-08-21 witnessed evidence run.
+                ProfileKind::ReferenceScalar | ProfileKind::CandleAppleAarch64 => {
+                    let digest = match (kind, fact) {
+                        (ProfileKind::ReferenceScalar, Fact::FmaContraction) => {
+                            reviewed_fma_digest(REFERENCE_FMA_CONTRACTION_V0)
+                        }
+                        (ProfileKind::ReferenceScalar, _) => {
+                            reviewed_fast_math_digest(REFERENCE_FAST_MATH_ABSENCE_V0)
+                        }
+                        (ProfileKind::CandleAppleAarch64, Fact::FmaContraction) => {
+                            reviewed_fma_digest(CANDLE_FMA_CONTRACTION_V0)
+                        }
+                        (ProfileKind::CandleAppleAarch64, _) => {
+                            reviewed_fast_math_digest(CANDLE_FAST_MATH_ABSENCE_V0)
+                        }
+                        #[cfg(test)]
+                        (ProfileKind::SyntheticContract, _) => {
+                            unreachable!("synthetic contract facts are handled before this match")
+                        }
                     }
-                    .expect("source-controlled reference probe measurement must canonicalize");
+                    .expect("source-controlled probe measurement must canonicalize");
                     FactExpectation::Exact(EvidenceState::recorded(digest))
                 }
-                // Candle's closure contract is still unreviewed, so its gates
-                // stay closed as a set until its own flip decision.
-                ProfileKind::CandleAppleAarch64 => FactExpectation::Exact(
-                    EvidenceState::unavailable(UnavailableReason::AuditNotAccepted),
-                ),
                 #[cfg(test)]
                 // The synthetic control pins every non-local fact as recorded.
                 ProfileKind::SyntheticContract => FactExpectation::Exact(EvidenceState::recorded(

@@ -260,6 +260,8 @@ version = "0.1.0"
 dependencies = [
  "inferspec-provenance",
  "inferspec-schema",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
 ]

@@ -44,6 +44,7 @@ CANDLE_LOCK_SHA256 = "f52d86732831be6466c12fb8eecc8f9445fc6c9e80c1522a43ad03f459
 POLICY_REFERENCE = "reference-generic"
 POLICY_CANDLE = "candle-aarch64-fp16"
 POLICY_CANDLE_GENERIC_CONTROL = "candle-aarch64-generic-control"
+POLICY_CANDLE_BIN_CLOSURE = "candle-bin-closure"
 REPEATABILITY_TEST = "three_fresh_stock_subprocesses_are_exactly_repeatable_without_comparison"
 GENERIC_CONTROL_EXPECTED_CRATE = "gemm-f16"
 GENERIC_CONTROL_EXPECTED_DIAGNOSTIC = "fullfp16"
@@ -171,6 +172,21 @@ CANDLE_GENERIC_CONTROL = BuildRequest(
         CANDLE_TARGET,
     ),
     POLICY_CANDLE_GENERIC_CONTROL,
+)
+
+CANDLE_BIN_CLOSURE = BuildRequest(
+    "candle-bin-closure",
+    (
+        "build",
+        "--locked",
+        "--manifest-path",
+        "adapters/candle/Cargo.toml",
+        "--bin",
+        "inferspec-candle-adapter",
+        "--target",
+        CANDLE_TARGET,
+    ),
+    POLICY_CANDLE_BIN_CLOSURE,
 )
 
 EXACT_REJECTED_NAMES = frozenset(
@@ -491,6 +507,41 @@ def extract_archive(git: str, source_revision: str, directory: Path, environment
     return checkout
 
 
+def source_tree_identity(archive_path: Path) -> str:
+    """Return the opaque content identity over the exact archive bytes."""
+
+    return digest_bytes(archive_path.read_bytes())
+
+
+def rust_compiler_identity(version_output: str) -> str:
+    """Return the opaque canonical (release, host) compiler identity.
+
+    Mirrors the reviewed `rustc-version-host-v0` recipe: sorted compact JSON
+    over protocol/version/host, hashed. The registry derives the same digest
+    from reviewed constants, so both sides agree byte-for-byte.
+    """
+
+    release, host = rustc_version_host(version_output)
+    record = {"host": host, "protocol": "rustc-version-host-v0", "version": release}
+    canonical = json.dumps(record, sort_keys=True, separators=(",", ":"))
+    return digest_bytes(canonical.encode())
+
+
+def rustc_version_host(version_output: str) -> tuple[str, str]:
+    """Extract the release line and host triple from `rustc -Vv` output."""
+
+    release = None
+    host = None
+    for line in version_output.splitlines():
+        if line.startswith("rustc "):
+            release = line.strip()
+        elif line.startswith("host: "):
+            host = line.removeprefix("host: ").strip()
+    if not release or not host:
+        raise ToolError("rustc -Vv did not report a release and host")
+    return release, host
+
+
 def candle_lock_digest(checkout: Path) -> str:
     """Return the fixed Candle lockfile identity from the archived source only."""
 
@@ -599,7 +650,7 @@ def validate_compilation_arguments(arguments: Sequence[str], policy: str) -> Non
         if target_features:
             raise WitnessViolation("reference compilation forbids target-feature control")
         return
-    if policy == POLICY_CANDLE:
+    if policy in {POLICY_CANDLE, POLICY_CANDLE_BIN_CLOSURE}:
         if not targets:
             # Cargo host-support compilations for an explicit target do not
             # inherit target rustflags.  The wrapper supplies generic itself.
@@ -638,7 +689,10 @@ def effective_arguments(arguments: Sequence[str], policy: str) -> list[str]:
         if any(argument.startswith("@") for argument in raw):
             raise WitnessViolation("response-file compiler arguments are not inspectable")
         return raw
-    if policy in {POLICY_CANDLE, POLICY_CANDLE_GENERIC_CONTROL} and not target_values(raw):
+    if (
+        policy in {POLICY_CANDLE, POLICY_CANDLE_GENERIC_CONTROL, POLICY_CANDLE_BIN_CLOSURE}
+        and not target_values(raw)
+    ):
         raw.extend(("-C", "target-cpu=generic"))
     validate_compilation_arguments(raw, policy)
     return raw
@@ -742,7 +796,7 @@ def controlled_environment(
         WITNESS_POLICY: request.policy,
     }
     (cargo_home / "home").mkdir(parents=True, exist_ok=True)
-    if request.policy == POLICY_CANDLE:
+    if request.policy in {POLICY_CANDLE, POLICY_CANDLE_BIN_CLOSURE}:
         environment["CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS"] = (
             "-C target-cpu=generic -C target-feature=+fp16"
         )
@@ -1142,6 +1196,105 @@ def run_capability_probes(checkout: Path) -> list[dict[str, object]]:
     return entries
 
 
+def resolve_candle_bin_closure(
+    cargo: str,
+    rustc: str,
+    rustdoc: str,
+    checkout: Path,
+    inherited: Mapping[str, str],
+    report_directory: Path,
+) -> dict[str, object]:
+    """Resolve the built Candle bin target's closure through the reviewed resolver.
+
+    The reviewed resolver binary is itself built from the archived source
+    under the pinned toolchain, then run against the bin target produced by
+    the witnessed candle-bin-closure request. Only opaque digests, kinds, and
+    statuses are retained; no path is recorded.
+    """
+
+    stage = "candle-closure-resolver-build"
+    resolver_request = BuildRequest(
+        "closure-resolver",
+        (
+            "build",
+            "--locked",
+            "--package",
+            "inferspec-closure",
+            "--bin",
+            "inferspec-closure",
+        ),
+        POLICY_REFERENCE,
+    )
+    cargo_home = report_directory / resolver_request.name / "cargo-home"
+    target_dir = report_directory / resolver_request.name / "target"
+    witness_dir = report_directory / resolver_request.name / "witness"
+    environment = controlled_environment(
+        inherited,
+        cargo_home=cargo_home,
+        target_dir=target_dir,
+        witness_dir=witness_dir,
+        request=resolver_request,
+        rustc=rustc,
+        rustdoc=rustdoc,
+    )
+    result = run_cargo(cargo, checkout, resolver_request, environment)
+    records = read_request_records(witness_dir, resolver_request.name)
+    require_witnessed_success(resolver_request, result, records)
+    resolver_binary = (
+        target_dir / "debug" / "inferspec-closure"
+    )
+    if not resolver_binary.is_file():
+        raise CargoFailure("reviewed closure resolver binary is absent after its build")
+
+    subject = (
+        report_directory
+        / CANDLE_BIN_CLOSURE.name
+        / "target"
+        / CANDLE_TARGET
+        / "debug"
+        / "inferspec-candle-adapter"
+    )
+    if not subject.is_file():
+        raise CargoFailure("candle bin-closure build did not produce the attested bin target")
+
+    try:
+        completed = subprocess.run(
+            [str(resolver_binary), str(subject)],
+            check=False,
+            cwd=checkout,
+            env=tool_query_environment(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+    except OSError as error:
+        raise CargoFailure(f"could not execute the reviewed resolver: {error.strerror}") from error
+    if completed.returncode != 0:
+        raise CargoFailure(
+            f"reviewed closure resolution failed with exit status {completed.returncode}"
+        )
+    try:
+        resolved = json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        raise CargoFailure(f"resolver emitted non-JSON evidence: {error}") from error
+    if resolved.get("error") is not None:
+        raise CargoFailure("reviewed closure resolution reported an error")
+    components = resolved.get("components")
+    if not isinstance(components, list) or not components:
+        raise CargoFailure("resolver emitted no closure components")
+    return {
+        "format": resolved["format"],
+        "components_digest": digest_bytes(
+            json.dumps(components, sort_keys=True, separators=(",", ":")).encode()
+        ),
+        "component_count": len(components),
+        "components": components,
+        "resolver_witness_digest": digest_bytes(
+            json.dumps(records, sort_keys=True, separators=(",", ":")).encode()
+        ),
+    }
+
+
 def run_controlled_build() -> Path:
     """Collect a fresh local record for the fixed reference and Candle candidates."""
 
@@ -1187,9 +1340,19 @@ def run_controlled_build() -> Path:
         report["submodule_inventory_sha256"] = require_clean_submodules(git, tool_environment)
         stage = "archive"
         checkout = extract_archive(git, revision, report_directory, tool_environment)
+        # Fresh local observations bound by the accepted source/compiler
+        # probes successor: the exact archived tree and the pinned compiler's
+        # canonical version+host identity.
+        report["source_tree_identity"] = source_tree_identity(
+            report_directory / "source.tar"
+        )
+        rustc_version_output = run_capture(
+            [rustc, "-Vv"], cwd=checkout, environment=tool_environment
+        )
+        report["rust_compiler_identity"] = rust_compiler_identity(rustc_version_output)
         candle_context = require_candle_preconditions(rustc, tool_environment, checkout)
         report["candle_context"] = candle_context
-        for request in (*REQUESTS, CANDLE_GENERIC_CONTROL):
+        for request in (*REQUESTS, CANDLE_GENERIC_CONTROL, CANDLE_BIN_CLOSURE):
             stage = f"cargo-{request.name}"
             cargo_home = report_directory / request.name / "cargo-home"
             target_dir = report_directory / request.name / "target"
@@ -1225,6 +1388,15 @@ def run_controlled_build() -> Path:
         )
         stage = "capability-probe"
         report["capability_vectors"] = run_capability_probes(checkout)
+        stage = "candle-closure"
+        report["candle_bin_closure"] = resolve_candle_bin_closure(
+            cargo,
+            rustc,
+            rustdoc_tool.path,
+            checkout,
+            inherited,
+            report_directory,
+        )
         report["outcome"] = "evidence-collected"
     except ControlledBuildError as error:
         report["failure_stage"] = stage

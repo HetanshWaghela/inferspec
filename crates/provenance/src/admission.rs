@@ -981,8 +981,9 @@ mod track2_tests {
             reference.availability(),
             crate::CandidateAvailability::AvailableForEvidence
         );
-        // Candle's closure contract is still unreviewed, so its first
-        // canonical blocker is the native-toolchain fact itself.
+        // Candle flipped with the bin-target closure contract, but its native
+        // component has no accepted proof yet, so its first canonical blocker
+        // remains the native-toolchain fact.
         assert_eq!(
             candle.availability(),
             crate::CandidateAvailability::RequiredFactUnavailable {

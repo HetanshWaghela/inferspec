@@ -505,6 +505,31 @@ class FmaProbeTests(unittest.TestCase):
                 self.assertEqual(entry["artifact"], COLLECTOR.FAST_MATH_PROBE_ARTIFACT)
                 self.assertEqual(len(entry["witness_digest"]), 64)
 
+    def test_rust_compiler_identity_matches_the_reviewed_canonical_bytes(self) -> None:
+        version_output = (
+            "rustc 1.94.0 (4a4ef493e 2026-03-02)\nbinary: rustc\n"
+            "commit-hash: 4a4ef493e3a1484c6e321570238084b38d48d6db\n"
+            "host: aarch64-apple-darwin\nrelease: 1.94.0\n"
+        )
+        identity = COLLECTOR.rust_compiler_identity(version_output)
+        # Independently computed over the exact documented canonical bytes.
+        self.assertEqual(
+            identity,
+            "649af135864211b7436e639c7706167388c8ad5cc8e8143809ec4b37fd93167a",
+        )
+        with self.assertRaises(COLLECTOR.ToolError):
+            COLLECTOR.rust_compiler_identity("rustc 1.94.0 (x)\nrelease: 1.94.0\n")
+
+    def test_source_tree_identity_covers_exact_archive_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "source.tar"
+            archive.write_bytes(b"reviewed archive bytes")
+            first = COLLECTOR.source_tree_identity(archive)
+            second = COLLECTOR.source_tree_identity(archive)
+        self.assertEqual(first, second)
+        self.assertEqual(first, COLLECTOR.digest_bytes(b"reviewed archive bytes"))
+        self.assertEqual(len(first), 64)
+
     def test_capability_vector_records_present_and_missing_keys_per_backend(self) -> None:
         def sysctl_side_effect(arguments, **_kwargs):
             key = arguments[-1]
