@@ -1,5 +1,7 @@
 //! Scientific comparison oracles for `InferSpec`.
 
+pub mod metrics;
+
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -7,6 +9,11 @@ use std::fmt;
 
 use inferspec_normalize::{
     ExecutionContextId, NormalizedRun, ObservationAvailability, ObservationFamily, ProfileId,
+};
+
+pub use metrics::{
+    MarginToFlip, MarginValue, MetricError, MetricSide, Norm, SqnrMeasurement, SqnrValue,
+    TopKRankAgreement, margin_to_flip, sqnr, top_k_rank_agreement,
 };
 
 const PROFILE_SCHEMA: &str = "inferspec.comparison-profile";
