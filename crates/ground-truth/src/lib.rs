@@ -12,21 +12,31 @@
 use std::io;
 
 use inferspec_fixture::{BundleError, FixtureBundle, FixtureStore};
-use inferspec_gen::{Generator, MaterializeError, materialize};
+use inferspec_gen::{GeneratedFixture, Generator, MaterializeError, materialize};
 use inferspec_provenance::reviewed_profile;
-use inferspec_reference::{Observation, ReferenceError, ReferenceFaultPlan, ReferenceModel};
+use inferspec_reference::{
+    Observation, ReferenceError, ReferenceFaultPlan, ReferenceModel, ReferenceRun,
+};
 use inferspec_schema::{
-    EarliestObservable, EarliestObservableKind, GenerationIdentity, GeneratorKind,
-    GroundTruthError, GroundTruthSpec, InstanceClassification, SemanticFault,
+    AttentionSelfOnlyMaskFault, EarliestObservable, EarliestObservableKind, GenerationIdentity,
+    GeneratorKind, GroundTruthCampaignEntry, GroundTruthCampaignError, GroundTruthCampaignSpec,
+    GroundTruthError, GroundTruthSpec, InstanceClassification, KvKeyPositionAdvanceFault,
+    MlpOutputContributionOmissionFault, RopePositionFault, SemanticFault, WeightTranspositionFault,
 };
 use tempfile::tempdir;
 use thiserror::Error;
 
 const EQUIVALENT_REASON: &str = "clean and faulted reference runs are bit-equivalent";
 
+/// Hard cap shared by the v0 ground-truth campaign binder and manifest.
+pub const MAX_GROUND_TRUTH_CAMPAIGN_ENTRIES: usize = 1_000;
+
 /// Derivation failure at the generator/fixture/reference trust boundary.
 #[derive(Debug, Error)]
 pub enum GroundTruthBindingError {
+    /// A successful batch must bind at least one semantic fault.
+    #[error("ground-truth fault batch must be nonempty")]
+    EmptyFaultBatch,
     /// The caller-supplied bundle could not be reopened and verified.
     #[error("input fixture bundle verification failed: {0}")]
     Bundle(#[source] BundleError),
@@ -81,6 +91,121 @@ pub enum GroundTruthBindingError {
     /// The derived values violate the canonical ground-truth schema.
     #[error("ground-truth schema construction failed: {0}")]
     Schema(#[source] GroundTruthError),
+    /// The internal batch derivation did not preserve one result per request.
+    #[error("ground-truth derivation produced {actual} artifacts for {requested} requested faults")]
+    ArtifactCount {
+        /// Number of semantic faults supplied to the derivation.
+        requested: usize,
+        /// Number of artifacts produced.
+        actual: usize,
+    },
+}
+
+/// Derivation failure for an ordered aggregate ground-truth campaign.
+#[derive(Debug, Error)]
+pub enum GroundTruthCampaignBindingError {
+    /// A campaign must bind at least one generated fixture.
+    #[error("ground-truth campaign must contain at least one fixture")]
+    Empty,
+    /// The requested campaign exceeds the fixed v0 resource cap.
+    #[error("ground-truth campaign contains {count} fixtures; maximum is {maximum}")]
+    TooMany {
+        /// Requested number of fixture entries.
+        count: usize,
+        /// Fixed maximum number of entries.
+        maximum: usize,
+    },
+    /// A supplied seed does not follow the checked base-seed sequence.
+    #[error(
+        "ground-truth campaign entry {ordinal} has seed {actual}, expected checked base_seed + ordinal = {expected}"
+    )]
+    SeedSequence {
+        /// Zero-based entry ordinal.
+        ordinal: u64,
+        /// Expected seed.
+        expected: u64,
+        /// Supplied seed.
+        actual: u64,
+    },
+    /// The checked base-seed sequence overflowed `u64`.
+    #[error("ground-truth campaign seed sequence overflows at ordinal {ordinal}")]
+    SeedOverflow {
+        /// First ordinal that cannot be added to the base seed.
+        ordinal: u64,
+    },
+    /// One fixture could not be replayed or classified.
+    #[error("ground-truth campaign entry {ordinal} (seed {seed}) failed: {source}")]
+    Entry {
+        /// Zero-based entry ordinal.
+        ordinal: u64,
+        /// Fixture generation seed.
+        seed: u64,
+        /// Underlying single-fixture binding failure.
+        #[source]
+        source: GroundTruthBindingError,
+    },
+    /// Aggregate canonical manifest construction failed.
+    #[error("ground-truth campaign manifest construction failed: {0}")]
+    Manifest(#[from] GroundTruthCampaignError),
+    /// An evaluated-position count could not be represented safely.
+    #[error("ground-truth campaign target selection overflowed for seed {seed}")]
+    TargetPositionOverflow {
+        /// Fixture generation seed.
+        seed: u64,
+    },
+}
+
+/// One derived fixture entry and its five exact canonical artifacts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DerivedGroundTruthCampaignEntry {
+    seed: u64,
+    fixture_id: inferspec_schema::FixtureId,
+    artifacts: Vec<GroundTruthSpec>,
+}
+
+impl DerivedGroundTruthCampaignEntry {
+    /// Returns the fixture generation seed.
+    #[must_use]
+    pub const fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    /// Returns the verified generated fixture identity.
+    #[must_use]
+    pub const fn fixture_id(&self) -> inferspec_schema::FixtureId {
+        self.fixture_id
+    }
+
+    /// Returns the five canonical artifacts in stable semantic-fault order.
+    #[must_use]
+    pub fn artifacts(&self) -> &[GroundTruthSpec] {
+        &self.artifacts
+    }
+}
+
+/// A validated aggregate manifest plus the exact artifacts it references.
+///
+/// The manifest remains descriptive mathematical ground truth. It contains no
+/// candidate execution, detection/localization result, comparison policy, or
+/// verdict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DerivedGroundTruthCampaign {
+    manifest: GroundTruthCampaignSpec,
+    entries: Vec<DerivedGroundTruthCampaignEntry>,
+}
+
+impl DerivedGroundTruthCampaign {
+    /// Returns the strict aggregate campaign manifest.
+    #[must_use]
+    pub const fn manifest(&self) -> &GroundTruthCampaignSpec {
+        &self.manifest
+    }
+
+    /// Returns every derived entry and exact referenced artifact.
+    #[must_use]
+    pub fn entries(&self) -> &[DerivedGroundTruthCampaignEntry] {
+        &self.entries
+    }
 }
 
 /// A structural mismatch between clean and faulted reference observations.
@@ -190,6 +315,175 @@ pub fn derive_ground_truth(
     bundle: &FixtureBundle,
     fault: SemanticFault,
 ) -> Result<GroundTruthSpec, GroundTruthBindingError> {
+    let artifacts = derive_ground_truth_batch(seed, bundle, &[fault])?;
+    let actual = artifacts.len();
+    if actual != 1 {
+        return Err(GroundTruthBindingError::ArtifactCount {
+            requested: 1,
+            actual,
+        });
+    }
+    artifacts
+        .into_iter()
+        .next()
+        .ok_or(GroundTruthBindingError::ArtifactCount {
+            requested: 1,
+            actual,
+        })
+}
+
+/// Derives multiple canonical ground-truth artifacts from one verified replay.
+///
+/// The fixture identity and reviewed generator provenance are verified once,
+/// and the clean mathematical reference is evaluated once. Each supplied
+/// fault is then independently validated and evaluated against that same clean
+/// run. Results preserve input order and are returned atomically: any invalid
+/// fault or trace aborts the whole request.
+///
+/// The fault slice must be nonempty so success always represents at least one
+/// verified artifact binding. This function establishes no candidate result,
+/// policy, campaign verdict, or adapter visibility claim.
+///
+/// # Errors
+///
+/// Returns a typed [`GroundTruthBindingError`] for the same trust-boundary and
+/// semantic failures as [`derive_ground_truth`].
+pub fn derive_ground_truth_batch(
+    seed: u64,
+    bundle: &FixtureBundle,
+    faults: &[SemanticFault],
+) -> Result<Vec<GroundTruthSpec>, GroundTruthBindingError> {
+    if faults.is_empty() {
+        return Err(GroundTruthBindingError::EmptyFaultBatch);
+    }
+
+    let prepared = prepare_replay(seed, bundle)?;
+    derive_from_prepared(&prepared, faults)
+}
+
+/// Derives an identity-bound five-fault manifest for an ordered fixture corpus.
+///
+/// Inputs must be ordered by the checked sequence `base_seed + ordinal` and
+/// contain between one and 1,000 verified generated bundles. For every entry,
+/// the fixed v0 target policy selects layer zero and position one when it is
+/// evaluated, otherwise position zero; both position faults use offset `+1`.
+/// One replay and one clean mathematical evaluation are shared by the five
+/// independent fault evaluations.
+///
+/// The returned manifest binds ordinals, seeds, fixture identities, all exact
+/// artifact digests, and complete descriptive classifications. It does not run
+/// a candidate adapter or establish detection, localization, policy, or a
+/// verdict.
+///
+/// # Errors
+///
+/// Returns a typed error for invalid campaign size/order, replay or reference
+/// failures, target arithmetic, or aggregate manifest invariants.
+pub fn derive_ground_truth_campaign(
+    fixtures: &[(u64, FixtureBundle)],
+) -> Result<DerivedGroundTruthCampaign, GroundTruthCampaignBindingError> {
+    if fixtures.is_empty() {
+        return Err(GroundTruthCampaignBindingError::Empty);
+    }
+    if fixtures.len() > MAX_GROUND_TRUTH_CAMPAIGN_ENTRIES {
+        return Err(GroundTruthCampaignBindingError::TooMany {
+            count: fixtures.len(),
+            maximum: MAX_GROUND_TRUTH_CAMPAIGN_ENTRIES,
+        });
+    }
+
+    let base_seed = fixtures[0].0;
+    let mut manifest_entries = Vec::with_capacity(fixtures.len());
+    let mut derived_entries = Vec::with_capacity(fixtures.len());
+    for (index, (seed, bundle)) in fixtures.iter().enumerate() {
+        let ordinal =
+            u64::try_from(index).map_err(|_| GroundTruthCampaignBindingError::TooMany {
+                count: fixtures.len(),
+                maximum: MAX_GROUND_TRUTH_CAMPAIGN_ENTRIES,
+            })?;
+        let expected = base_seed
+            .checked_add(ordinal)
+            .ok_or(GroundTruthCampaignBindingError::SeedOverflow { ordinal })?;
+        if *seed != expected {
+            return Err(GroundTruthCampaignBindingError::SeedSequence {
+                ordinal,
+                expected,
+                actual: *seed,
+            });
+        }
+
+        let prepared = prepare_replay(*seed, bundle).map_err(|source| {
+            GroundTruthCampaignBindingError::Entry {
+                ordinal,
+                seed: *seed,
+                source,
+            }
+        })?;
+        let (evaluated_positions, faults) = campaign_faults(&prepared.replay)
+            .ok_or(GroundTruthCampaignBindingError::TargetPositionOverflow { seed: *seed })?;
+        let artifacts = derive_from_prepared(&prepared, &faults).map_err(|source| {
+            GroundTruthCampaignBindingError::Entry {
+                ordinal,
+                seed: *seed,
+                source,
+            }
+        })?;
+        manifest_entries.push(GroundTruthCampaignEntry::from_artifacts(
+            ordinal,
+            *seed,
+            prepared.fixture_id,
+            evaluated_positions,
+            &artifacts,
+        )?);
+        derived_entries.push(DerivedGroundTruthCampaignEntry {
+            seed: *seed,
+            fixture_id: prepared.fixture_id,
+            artifacts,
+        });
+    }
+
+    let generation = manifest_entries
+        .first()
+        .ok_or(GroundTruthCampaignBindingError::Empty)?
+        .generation()
+        .clone();
+    let manifest = GroundTruthCampaignSpec::new(generation, base_seed, manifest_entries)?;
+    Ok(DerivedGroundTruthCampaign {
+        manifest,
+        entries: derived_entries,
+    })
+}
+
+fn campaign_faults(fixture: &GeneratedFixture) -> Option<(u32, [SemanticFault; 5])> {
+    let scenario = fixture.scenario();
+    let prompt_positions = u32::try_from(scenario.tokens().len()).ok()?;
+    let decode_positions = scenario.max_new_tokens().map_or(0, |steps| steps.get() - 1);
+    let evaluated_positions = prompt_positions.checked_add(decode_positions)?;
+    let position = u32::from(evaluated_positions > 1);
+    Some((
+        evaluated_positions,
+        [
+            RopePositionFault::new(0, position, 1).into(),
+            WeightTranspositionFault::new(0, position).into(),
+            KvKeyPositionAdvanceFault::new(0, position, 1).into(),
+            MlpOutputContributionOmissionFault::new(0, position).into(),
+            AttentionSelfOnlyMaskFault::new(0, position).into(),
+        ],
+    ))
+}
+
+struct PreparedReplay {
+    generation: GenerationIdentity,
+    fixture_id: inferspec_schema::FixtureId,
+    replay: GeneratedFixture,
+    reference: ReferenceModel,
+    clean: ReferenceRun,
+}
+
+fn prepare_replay(
+    seed: u64,
+    bundle: &FixtureBundle,
+) -> Result<PreparedReplay, GroundTruthBindingError> {
     let verified_input =
         FixtureBundle::open(bundle.path()).map_err(GroundTruthBindingError::Bundle)?;
     let expected_id = verified_input.id();
@@ -239,20 +533,39 @@ pub fn derive_ground_truth(
     let clean = reference
         .evaluate(replay.scenario())
         .map_err(GroundTruthBindingError::Reference)?;
-    let faulted = reference
-        .evaluate_with_fault(replay.scenario(), &ReferenceFaultPlan::from(fault))
-        .map_err(GroundTruthBindingError::Reference)?;
-    let classification = classify_traces(&clean, &faulted, fault)?;
+    Ok(PreparedReplay {
+        generation: actual_generation,
+        fixture_id: expected_id,
+        replay,
+        reference,
+        clean,
+    })
+}
 
-    GroundTruthSpec::new(
-        actual_generation,
-        seed,
-        replay.choice_sequence(),
-        expected_id,
-        fault,
-        classification,
-    )
-    .map_err(GroundTruthBindingError::Schema)
+fn derive_from_prepared(
+    prepared: &PreparedReplay,
+    faults: &[SemanticFault],
+) -> Result<Vec<GroundTruthSpec>, GroundTruthBindingError> {
+    let mut artifacts = Vec::with_capacity(faults.len());
+    for &fault in faults {
+        let faulted = prepared
+            .reference
+            .evaluate_with_fault(prepared.replay.scenario(), &ReferenceFaultPlan::from(fault))
+            .map_err(GroundTruthBindingError::Reference)?;
+        let classification = classify_traces(&prepared.clean, &faulted, fault)?;
+        artifacts.push(
+            GroundTruthSpec::new(
+                prepared.generation.clone(),
+                prepared.replay.seed(),
+                prepared.replay.choice_sequence(),
+                prepared.fixture_id,
+                fault,
+                classification,
+            )
+            .map_err(GroundTruthBindingError::Schema)?,
+        );
+    }
+    Ok(artifacts)
 }
 
 fn classify_traces(
@@ -605,6 +918,157 @@ mod tests {
                 .as_str(),
             "block_resid_out"
         );
+    }
+
+    #[test]
+    fn batch_derivation_preserves_all_five_faults_in_request_order() {
+        let (seed, published) = published_with_position(1);
+        let faults = [
+            SemanticFault::from(RopePositionFault::new(0, 1, 1)),
+            SemanticFault::from(WeightTranspositionFault::new(0, 1)),
+            SemanticFault::from(KvKeyPositionAdvanceFault::new(0, 1, 1)),
+            SemanticFault::from(MlpOutputContributionOmissionFault::new(0, 1)),
+            SemanticFault::from(AttentionSelfOnlyMaskFault::new(0, 1)),
+        ];
+        let artifacts = derive_ground_truth_batch(seed, &published.bundle, &faults).unwrap();
+        assert_eq!(artifacts.len(), faults.len());
+        assert!(
+            artifacts
+                .iter()
+                .zip(faults)
+                .all(|(artifact, fault)| artifact.fault() == fault)
+        );
+        assert!(artifacts.iter().all(|artifact| {
+            artifact.seed() == seed && artifact.base_fixture_id() == published.bundle.id()
+        }));
+        assert!(matches!(
+            derive_ground_truth_batch(seed, &published.bundle, &[]),
+            Err(GroundTruthBindingError::EmptyFaultBatch)
+        ));
+    }
+
+    #[test]
+    fn campaign_derivation_binds_ordered_corpus_and_all_exact_artifacts() {
+        let first = published(20);
+        let second = published(21);
+        let fixtures = vec![(20, first.bundle.clone()), (21, second.bundle.clone())];
+        let campaign = derive_ground_truth_campaign(&fixtures).unwrap();
+        assert_eq!(campaign.manifest().base_seed(), 20);
+        assert_eq!(campaign.manifest().count(), 2);
+        assert_eq!(campaign.entries().len(), 2);
+        for (entry, manifest_entry) in campaign.entries().iter().zip(campaign.manifest().entries())
+        {
+            assert_eq!(entry.seed(), manifest_entry.seed());
+            assert_eq!(entry.fixture_id(), manifest_entry.fixture_id());
+            assert!(manifest_entry.evaluated_positions() > 0);
+            assert_eq!(entry.artifacts().len(), 5);
+            assert!(
+                entry
+                    .artifacts()
+                    .iter()
+                    .zip(manifest_entry.artifacts())
+                    .all(|(artifact, reference)| artifact.canonical_digest().unwrap()
+                        == reference.artifact_digest())
+            );
+        }
+        let bytes = campaign.manifest().canonical_json().unwrap();
+        assert_eq!(
+            GroundTruthCampaignSpec::from_canonical_json(&bytes)
+                .unwrap()
+                .canonical_json()
+                .unwrap(),
+            bytes
+        );
+        let detached = campaign
+            .entries()
+            .iter()
+            .map(|entry| entry.artifacts().to_vec())
+            .collect::<Vec<_>>();
+        campaign.manifest().verify_artifacts(&detached).unwrap();
+    }
+
+    #[test]
+    fn campaign_derivation_is_byte_identical_across_fixture_store_roots() {
+        let first_left = published(30);
+        let second_left = published(31);
+        let first_right = published(30);
+        let second_right = published(31);
+        let left = derive_ground_truth_campaign(&[
+            (30, first_left.bundle.clone()),
+            (31, second_left.bundle.clone()),
+        ])
+        .unwrap();
+        let right = derive_ground_truth_campaign(&[
+            (30, first_right.bundle.clone()),
+            (31, second_right.bundle.clone()),
+        ])
+        .unwrap();
+        assert_eq!(
+            left.manifest().canonical_json().unwrap(),
+            right.manifest().canonical_json().unwrap()
+        );
+        assert!(
+            left.entries()
+                .iter()
+                .zip(right.entries())
+                .all(|(left_entry, right_entry)| left_entry
+                    .artifacts()
+                    .iter()
+                    .zip(right_entry.artifacts())
+                    .all(|(left, right)| left.canonical_json().unwrap()
+                        == right.canonical_json().unwrap()))
+        );
+    }
+
+    #[test]
+    fn campaign_target_policy_uses_position_one_when_it_is_evaluated() {
+        let (seed, published) = published_with_position(1);
+        let campaign = derive_ground_truth_campaign(&[(seed, published.bundle.clone())]).unwrap();
+        assert!(
+            campaign.entries()[0].artifacts().iter().all(|artifact| {
+                artifact.fault().position() == 1 && artifact.fault().layer() == 0
+            })
+        );
+        let mask = campaign.entries()[0]
+            .artifacts()
+            .iter()
+            .find(|artifact| {
+                artifact.fault().kind()
+                    == inferspec_schema::SemanticFaultKind::AttentionSelfOnlyMask
+            })
+            .unwrap();
+        assert!(mask.classification().is_eligible());
+    }
+
+    #[test]
+    fn campaign_rejects_empty_noncontiguous_and_mismatched_inputs() {
+        assert!(matches!(
+            derive_ground_truth_campaign(&[]),
+            Err(GroundTruthCampaignBindingError::Empty)
+        ));
+
+        let first = published(40);
+        let second = published(42);
+        assert!(matches!(
+            derive_ground_truth_campaign(&[
+                (40, first.bundle.clone()),
+                (42, second.bundle.clone())
+            ]),
+            Err(GroundTruthCampaignBindingError::SeedSequence {
+                ordinal: 1,
+                expected: 41,
+                actual: 42
+            })
+        ));
+
+        assert!(matches!(
+            derive_ground_truth_campaign(&[(41, first.bundle.clone())]),
+            Err(GroundTruthCampaignBindingError::Entry {
+                ordinal: 0,
+                seed: 41,
+                source: GroundTruthBindingError::ReplayIdentityMismatch { .. }
+            })
+        ));
     }
 
     #[test]

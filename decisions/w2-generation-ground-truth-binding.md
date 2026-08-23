@@ -3,7 +3,7 @@
 - **Status:** ACCEPTED for the bounded v0 implementation
 - **Date:** 2026-08-24
 - **Scope:** generator-family identity correction, exact choice retention, five semantic reference
-  faults, and replay-derived canonical ground truth
+  faults, replay-derived canonical ground truth, and aggregate campaign/corpus identity
 - **Gate effect:** none; Gate A items 5 and 6 remain open
 
 ## 1. Identity defect and correction
@@ -76,22 +76,65 @@ coordinate, while fully equivalent instances are excluded rather than forced int
 ## 4. Trust boundary and deliberate omissions
 
 Parsing proves canonical encoding and schema invariants, not truth of the claims. The
-`inferspec-ground-truth` integration layer establishes one artifact by:
+`inferspec-ground-truth` integration layer establishes artifacts by:
 
 1. reopening the named base fixture;
 2. replaying the exact seed with the compiled generator, materializing and publishing it in bounded
    temporary storage, and requiring exact `FixtureId` equality;
 3. comparing verified provenance with the source-controlled reviewed generator-family identity;
 4. retaining the replayed complete choice sequence;
-5. validating and running clean and faulted mathematical references; and
+5. validating and running one clean mathematical reference plus each requested fault against that
+   same run; and
 6. deriving classification and the first differing observation from exact structure and IEEE-754
    bits rather than accepting either from the caller.
 
-Campaign/corpus identity, candidate results, policy thresholds, verdicts, and adapter visibility
-remain absent. The artifact is not carried inside execution provenance and cannot make an
-unavailable generated fixture admissible.
+The single-fixture API and aggregate API share that trust boundary. A batch reuses one verified
+replay and clean reference run without sharing mutable fault state.
 
-## 5. Attention observation boundary
+## 5. Aggregate campaign and corpus binding
+
+`inferspec.fault-ground-truth-campaign` v0 is a separate strict canonical manifest. For one to
+1,000 checked consecutive seeds it binds:
+
+- contiguous ordinals, each common choice-sequence digest and evaluated-position count, and the
+  exact seed-to-`FixtureId` mapping;
+- the common reviewed generator family and closed RNG identity;
+- exactly five artifact references per fixture in a closed stable fault order;
+- each exact artifact canonical digest, semantic fault, and complete descriptive classification;
+- a corpus identity over ordered ordinal/seed/fixture triples; and
+- a campaign identity over all manifest content other than the identity field itself.
+
+The manifest enforces, rather than merely labels, the fixed target policy
+`layer=0;position=min(1,evaluated_positions-1);offset=+1`. Position one exercises prior-key masking
+when the scenario reaches it; a one-position scenario retains the position-zero equivalent control.
+The binder verifies and materializes each fixture once, evaluates the clean reference once, then
+evaluates all five independent faults. A maximum-size 1,000-entry request is therefore bounded but
+may perform up to 6,000 scalar reference evaluations and persist the generated fixture corpus; it
+is an explicit heavy campaign, not a default background action.
+
+The CLI persists `manifest.canonical.json` plus all `5 × N` exact canonical artifacts in a new
+external output tree before emitting the identical manifest bytes on stdout. Publication of that
+tree is staged and renamed only after complete serialization. Fixture-store publication is
+content-addressed and intentionally resumable: if a later entry fails, an already-verified prefix
+may remain in the external fixture store, but no completed artifact tree or success output is
+published. Output paths never enter either identity.
+
+The manifest stores artifact digests rather than treating copied summary fields as truth. Its
+verification API requires every supplied artifact's exact digest, seed, fixture, generation/RNG,
+common choice-sequence digest, fault, and classification to match before detached summary metadata
+is trusted. Neither the detached-artifact verifier nor canonical parsing replays the fixture, so
+only the integration binder establishes that `evaluated_positions` was derived from the named
+scenario. Neither the manifest nor its identities establish candidate execution, adapter
+visibility, detection, localization, comparison policy, a denominator rate, or a verdict. They do
+not satisfy Gate A item 5 or 6 and cannot make unavailable execution provenance admissible.
+
+The external store and artifact paths are trusted-workflow hygiene, not a same-UID or adversarial
+filesystem isolation boundary. Preflight canonicalization prevents accidental writes into the
+source workspace and ordinary store/output overlap. A hostile process able to replace ancestor
+paths concurrently remains outside the accepted threat model, consistent with W1.1b/W1.2's
+explicit filesystem-isolation limit.
+
+## 6. Attention observation boundary
 
 The historical independent validator defines its mask fault as self-only eligibility. The Rust
 reference preserves `attention_scores` as the finite raw pre-mask dot products, then computes the
@@ -100,7 +143,7 @@ key. Thus `attention_probabilities`, not raw scores, is the earliest possible di
 exact exclusion without `-f64::MAX`, negative-infinity serialization, or a shape change. It is an
 opt-in faulted path, not a redefinition of clean R5 attention.
 
-## 6. Historical item-1 evidence
+## 7. Historical item-1 evidence
 
 The 1,000/1,000 structural-validity campaign remains exact historical evidence at its recorded
 implementation commit `8522f68`. Its bundles used the former provenance identity recipe, so a

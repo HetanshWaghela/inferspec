@@ -93,17 +93,17 @@ visibility, actual-first-difference, and exclusion semantics are defined separat
 
 These are mathematical reference ground truths only. They are not:
 
-- a campaign or corpus identity;
 - a candidate-runtime injection mechanism;
 - stock/instrumented visibility evidence;
 - a detection or localization campaign;
 - a comparison-policy decision; or
 - Gate A item-5 or item-6 evidence.
 
-All five mathematical reference operators are implemented. Generic physical cache-slot movement
-and physical tensor deletion are deliberately not aliases for the accepted key-position and MLP
-contribution faults. They remain separate invalid-artifact/cache-model questions. W2.2 still owes
-campaign/corpus binding and execution evidence.
+All five mathematical reference operators are implemented and the separate aggregate manifest now
+binds their exact artifact digests to an ordered seed/fixture corpus. Generic physical cache-slot
+movement and physical tensor deletion are deliberately not aliases for the accepted key-position
+and MLP contribution faults. They remain separate invalid-artifact/cache-model questions. Candidate
+execution and detection/localization evidence remain W2.5 work, not a property of this manifest.
 
 ## 6. Revisit trigger
 

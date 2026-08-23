@@ -749,12 +749,12 @@ impl InstanceClassification {
 /// One canonical mathematical reference fault-ground-truth artifact.
 ///
 /// The fields are private and every constructor/parser validates the closed
-/// v0 contract.  Campaign identity, corpus identity, candidate results,
-/// thresholds, verdicts, and policies are intentionally absent because W2.2
-/// remains partial. A parsed identity is still a claim: a higher layer must
-/// cross-check it against base-fixture provenance/profile data and replay the
-/// seed and RNG to reproduce the retained choice-sequence digest before
-/// treating the binding as established.
+/// v0 contract. Campaign and corpus identity are modeled by the separate
+/// aggregate manifest; candidate results, thresholds, verdicts, and policies
+/// remain intentionally absent. A parsed identity is still a claim: a higher
+/// layer must cross-check it against base-fixture provenance/profile data and
+/// replay the seed and RNG to reproduce the retained choice-sequence digest
+/// before treating the binding as established.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroundTruthSpec {
     generation: GenerationIdentity,

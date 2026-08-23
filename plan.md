@@ -1,14 +1,14 @@
 # InferSpec execution plan — Gate A completion
 
-- **Status:** Revision 15 accepted for execution. The execution-surface course correction is
+- **Status:** Revision 16 accepted for execution. The execution-surface course correction is
   active, WI-1/WI-2, W2.1, and R1 are complete, and Gate A item 1 is satisfied by a single
-  predeclared 1,000/1,000 structural-validity campaign. W2.2 has canonical identities and
-  replay-derived ground truth for all five mathematical reference fault operators, but remains open
-  on campaign/corpus binding. Items 3 and 7 retain their focused evidence.
+  predeclared 1,000/1,000 structural-validity campaign. W2.2 is complete with canonical
+  replay-derived ground truth for all five mathematical reference fault operators and a bounded
+  aggregate campaign/corpus manifest. Items 3 and 7 retain their focused evidence.
   Items 2, 4, 5, 6, 8, and 9 remain open. This status authorizes no product claim or trusted replay.
 - **Approval date:** 2026-08-24
 - **Evidence snapshot:** 2026-08-24
-- **Revision:** 15 — latest execution plan. See §10.
+- **Revision:** 16 — latest execution plan. See §10.
 - **Owner:** InferSpec architect
 - **Governing source:** [`inferspec_final_flexible_plan.md`](inferspec_final_flexible_plan.md).
   That document remains normative. If this plan conflicts with it, the governing plan wins.
@@ -413,12 +413,15 @@ token change or act as an undeclared threshold.
 
 #### W2.2 — fault and ground-truth schema (S-M)
 
-**Status:** IN PROGRESS. Revision 15 accepts a separate canonical artifact and replay-derived
+**Status:** COMPLETE. Revision 16 accepts a separate canonical artifact and replay-derived
 binding for all five opt-in mathematical reference faults: `RoPE` position, Q-weight transposition,
 KV-key position advance at the original cache slot, MLP output-contribution omission, and self-only
 attention eligibility. The artifact binds the clean control, generator instance, earliest possible
 boundary, actual first difference for eligible cases, visibility boundary, and explicit
-exclusions. Campaign/corpus binding remains open.
+exclusions. A second strict manifest binds one to 1,000 consecutive seeds, ordered fixture
+identities, one common choice-sequence digest and evaluated-position count per entry, all five exact
+artifact digests and classifications per entry, and separate corpus and campaign identities under
+an enforced target policy. It contains no candidate or verdict fields.
 
 Define canonical identities for:
 
@@ -759,6 +762,19 @@ digest, or unavailable required field is not trusted admission.
 ---
 
 ## 10. Revision history
+
+**Revision 16 (2026-08-24)** — completes W2.2's aggregate identity boundary. The strict
+`inferspec.fault-ground-truth-campaign` manifest binds contiguous ordinals and seeds, unique fixture
+identities, the reviewed generator/RNG identity, one common choice-sequence digest per entry,
+exactly five semantic artifact references per entry, complete descriptive classifications, and
+domain-separated corpus and campaign digests.
+Its enforced layer-zero target uses position one when evaluated and position zero otherwise,
+retaining the self-only-mask empty-prior equivalent control. Campaign derivation reuses one verified
+fixture replay and one clean reference run across the five independent fault evaluations. A bounded
+CLI surface atomically persists the manifest and all referenced canonical artifacts outside the
+workspace, then emits the same manifest bytes. Detached artifacts have an exact verification API.
+This is ground-truth identity only: W1.P, W2.3, W2.5, candidate visibility,
+detection/localization rates, negative-control alerts, and Gate A items 5/6 remain open.
 
 **Revision 15 (2026-08-24)** — completes the five mathematical reference fault semantics without
 reinterpreting the generator's provisional source-weight labels. It adds key-only position advance

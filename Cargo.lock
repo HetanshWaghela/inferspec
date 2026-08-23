@@ -256,7 +256,9 @@ version = "0.1.0"
 dependencies = [
  "inferspec-fixture",
  "inferspec-gen",
+ "inferspec-ground-truth",
  "inferspec-schema",
+ "rustix",
  "serde",
  "tempfile",
 ]

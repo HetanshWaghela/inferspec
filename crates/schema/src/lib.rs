@@ -3,6 +3,7 @@
 pub mod canonical_json;
 pub mod execution_provenance;
 pub mod fault_ground_truth;
+pub mod fault_ground_truth_campaign;
 mod identity;
 mod model;
 mod spec_version;
@@ -24,6 +25,10 @@ pub use fault_ground_truth::{
     InstanceClassification, KvKeyPositionAdvanceFault, MlpOutputContributionOmissionFault,
     RngIdentity, RopePositionFault, SemanticFault, SemanticFaultKind, VisibilityExpectation,
     VisibilityExpectations, WeightTranspositionFault, choice_sequence_digest,
+};
+pub use fault_ground_truth_campaign::{
+    GroundTruthCampaignEntry, GroundTruthCampaignError, GroundTruthCampaignInstance,
+    GroundTruthCampaignSpec,
 };
 pub use identity::{BlobDigest, FixtureId, IdParseError, ProfileId, RunId};
 pub use model::{

@@ -54,6 +54,32 @@ trailing newline; it records generation counts and a path-independent corpus ide
 structural generation evidence only. It does not establish engine execution, replay, comparison,
 or conformance.
 
+## Mathematical ground-truth campaigns
+
+The ground-truth command replay-binds the fixed five semantic reference faults for each generated
+fixture and publishes a strict campaign manifest plus every exact referenced artifact:
+
+```sh
+cargo run --locked --bin inferspec -- ground-truth \
+  --count 10 --seed 0 \
+  --store /absolute/path/outside/inferspec-fixtures \
+  --artifacts /absolute/path/outside/inferspec-ground-truth
+```
+
+Both paths must be dedicated, non-overlapping locations outside this source workspace, and the
+artifact path must not already exist. The published tree contains `manifest.canonical.json` and
+five files per entry under `artifacts/<ordinal>/`. Publication is all-or-nothing; the
+content-addressed fixture store may retain a verified prefix after a later failure so a run can be
+resumed safely. A 1,000-entry run is explicitly heavy—up to 6,000 scalar reference evaluations—and
+is never started by default.
+
+The manifest binds one common choice-sequence digest, the evaluated-position count, and all five
+artifact digests per fixture. Detached artifact verification does not replay the fixture; only the
+integration binder establishes replay-derived fields. The path checks prevent accidental writes
+into the checkout under the trusted-workflow model; they are not same-UID or adversarial-filesystem
+isolation. This command produces mathematical ground truth only, never candidate results, policy,
+localization rates, a verdict, or Gate A item-5/item-6 evidence.
+
 ## W1.1a Rust ISA evidence
 
 The source-controlled launcher below is the only W1.1a build evidence path. It rejects ambient
