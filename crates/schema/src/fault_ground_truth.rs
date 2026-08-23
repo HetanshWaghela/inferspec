@@ -154,6 +154,109 @@ pub struct WeightTranspositionFault {
     position: u32,
 }
 
+/// A semantic key-position advance at one cache insertion point.
+///
+/// Only the selected key is rotated with the checked offset position. The
+/// query uses its canonical position, the value is unchanged, and the K/V pair
+/// remains at its original append index. This is not a cache-slot move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct KvKeyPositionAdvanceFault {
+    layer: u32,
+    position: u32,
+    offset: i64,
+}
+
+impl KvKeyPositionAdvanceFault {
+    /// Creates a key-position advance fault.
+    #[must_use]
+    pub const fn new(layer: u32, position: u32, offset: i64) -> Self {
+        Self {
+            layer,
+            position,
+            offset,
+        }
+    }
+
+    /// Returns the zero-based decoder layer targeted by the fault.
+    #[must_use]
+    pub const fn layer(self) -> u32 {
+        self.layer
+    }
+
+    /// Returns the original evaluated position targeted by the fault.
+    #[must_use]
+    pub const fn position(self) -> u32 {
+        self.position
+    }
+
+    /// Returns the signed key-rotation position offset.
+    #[must_use]
+    pub const fn offset(self) -> i64 {
+        self.offset
+    }
+}
+
+/// A semantic omission of one MLP output residual contribution.
+///
+/// The selected MLP output is still computed and observed. Only its addition
+/// to the post-attention residual is omitted. This is not a missing tensor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MlpOutputContributionOmissionFault {
+    layer: u32,
+    position: u32,
+}
+
+/// A semantic self-only attention-eligibility fault.
+///
+/// Raw finite attention scores remain observable, while every prior key is
+/// excluded from the selected query's softmax. Position zero is a valid
+/// bit-equivalent control because it has no prior key to exclude.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AttentionSelfOnlyMaskFault {
+    layer: u32,
+    position: u32,
+}
+
+impl AttentionSelfOnlyMaskFault {
+    /// Creates a self-only attention-mask fault.
+    #[must_use]
+    pub const fn new(layer: u32, position: u32) -> Self {
+        Self { layer, position }
+    }
+
+    /// Returns the zero-based decoder layer targeted by the fault.
+    #[must_use]
+    pub const fn layer(self) -> u32 {
+        self.layer
+    }
+
+    /// Returns the original evaluated position targeted by the fault.
+    #[must_use]
+    pub const fn position(self) -> u32 {
+        self.position
+    }
+}
+
+impl MlpOutputContributionOmissionFault {
+    /// Creates an MLP output-contribution omission fault.
+    #[must_use]
+    pub const fn new(layer: u32, position: u32) -> Self {
+        Self { layer, position }
+    }
+
+    /// Returns the zero-based decoder layer targeted by the fault.
+    #[must_use]
+    pub const fn layer(self) -> u32 {
+        self.layer
+    }
+
+    /// Returns the original evaluated position targeted by the fault.
+    #[must_use]
+    pub const fn position(self) -> u32 {
+        self.position
+    }
+}
+
 impl WeightTranspositionFault {
     /// Creates a weight-transposition fault at one evaluated point.
     #[must_use]
@@ -181,6 +284,12 @@ pub enum SemanticFault {
     RopePosition(RopePositionFault),
     /// An execution-level weight transposition.
     WeightTransposition(WeightTranspositionFault),
+    /// A key-only position advance at one original cache insertion point.
+    KvKeyPositionAdvance(KvKeyPositionAdvanceFault),
+    /// An omitted MLP output contribution at one residual addition.
+    MlpOutputContributionOmission(MlpOutputContributionOmissionFault),
+    /// A self-only attention eligibility mask at one query.
+    AttentionSelfOnlyMask(AttentionSelfOnlyMaskFault),
 }
 
 impl SemanticFault {
@@ -196,12 +305,37 @@ impl SemanticFault {
         Self::WeightTransposition(fault)
     }
 
+    /// Wraps one key-position advance fault.
+    #[must_use]
+    pub const fn kv_key_position_advance(fault: KvKeyPositionAdvanceFault) -> Self {
+        Self::KvKeyPositionAdvance(fault)
+    }
+
+    /// Wraps one MLP output-contribution omission fault.
+    #[must_use]
+    pub const fn mlp_output_contribution_omission(
+        fault: MlpOutputContributionOmissionFault,
+    ) -> Self {
+        Self::MlpOutputContributionOmission(fault)
+    }
+
+    /// Wraps one self-only attention-mask fault.
+    #[must_use]
+    pub const fn attention_self_only_mask(fault: AttentionSelfOnlyMaskFault) -> Self {
+        Self::AttentionSelfOnlyMask(fault)
+    }
+
     /// Returns the stable canonical fault kind.
     #[must_use]
     pub const fn kind(self) -> SemanticFaultKind {
         match self {
             Self::RopePosition(_) => SemanticFaultKind::RopePosition,
             Self::WeightTransposition(_) => SemanticFaultKind::WeightTransposition,
+            Self::KvKeyPositionAdvance(_) => SemanticFaultKind::KvKeyPositionAdvance,
+            Self::MlpOutputContributionOmission(_) => {
+                SemanticFaultKind::MlpOutputContributionOmission
+            }
+            Self::AttentionSelfOnlyMask(_) => SemanticFaultKind::AttentionSelfOnlyMask,
         }
     }
 
@@ -211,6 +345,9 @@ impl SemanticFault {
         match self {
             Self::RopePosition(fault) => fault.layer(),
             Self::WeightTransposition(fault) => fault.layer(),
+            Self::KvKeyPositionAdvance(fault) => fault.layer(),
+            Self::MlpOutputContributionOmission(fault) => fault.layer(),
+            Self::AttentionSelfOnlyMask(fault) => fault.layer(),
         }
     }
 
@@ -220,6 +357,31 @@ impl SemanticFault {
         match self {
             Self::RopePosition(fault) => fault.position(),
             Self::WeightTransposition(fault) => fault.position(),
+            Self::KvKeyPositionAdvance(fault) => fault.position(),
+            Self::MlpOutputContributionOmission(fault) => fault.position(),
+            Self::AttentionSelfOnlyMask(fault) => fault.position(),
+        }
+    }
+
+    /// Returns the earliest observation boundary this fault can affect.
+    #[must_use]
+    pub const fn earliest_observable(self) -> EarliestObservable {
+        match self {
+            Self::RopePosition(fault) => {
+                EarliestObservable::attention_query_post_rope(fault.layer(), fault.position())
+            }
+            Self::WeightTransposition(fault) => {
+                EarliestObservable::attention_query_post_rope(fault.layer(), fault.position())
+            }
+            Self::KvKeyPositionAdvance(fault) => {
+                EarliestObservable::attention_key_post_rope(fault.layer(), fault.position())
+            }
+            Self::MlpOutputContributionOmission(fault) => {
+                EarliestObservable::block_resid_out(fault.layer(), fault.position())
+            }
+            Self::AttentionSelfOnlyMask(fault) => {
+                EarliestObservable::attention_probabilities(fault.layer(), fault.position())
+            }
         }
     }
 }
@@ -236,6 +398,24 @@ impl From<WeightTranspositionFault> for SemanticFault {
     }
 }
 
+impl From<KvKeyPositionAdvanceFault> for SemanticFault {
+    fn from(fault: KvKeyPositionAdvanceFault) -> Self {
+        Self::kv_key_position_advance(fault)
+    }
+}
+
+impl From<MlpOutputContributionOmissionFault> for SemanticFault {
+    fn from(fault: MlpOutputContributionOmissionFault) -> Self {
+        Self::mlp_output_contribution_omission(fault)
+    }
+}
+
+impl From<AttentionSelfOnlyMaskFault> for SemanticFault {
+    fn from(fault: AttentionSelfOnlyMaskFault) -> Self {
+        Self::attention_self_only_mask(fault)
+    }
+}
+
 /// The closed canonical kind names for [`SemanticFault`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SemanticFaultKind {
@@ -243,6 +423,12 @@ pub enum SemanticFaultKind {
     RopePosition,
     /// Weight-transposition fault.
     WeightTransposition,
+    /// Key-only position-advance fault.
+    KvKeyPositionAdvance,
+    /// MLP output-contribution omission fault.
+    MlpOutputContributionOmission,
+    /// Self-only attention eligibility-mask fault.
+    AttentionSelfOnlyMask,
 }
 
 impl SemanticFaultKind {
@@ -252,6 +438,9 @@ impl SemanticFaultKind {
         match self {
             Self::RopePosition => "rope_position",
             Self::WeightTransposition => "weight_transposition",
+            Self::KvKeyPositionAdvance => "kv_key_position_advance",
+            Self::MlpOutputContributionOmission => "mlp_output_contribution_omission",
+            Self::AttentionSelfOnlyMask => "attention_self_only_mask",
         }
     }
 }
@@ -276,13 +465,24 @@ impl CleanControl {
 pub enum EarliestObservableKind {
     /// The query tensor immediately after `RoPE` at the selected layer.
     AttentionQueryPostRope,
+    /// The key tensor immediately after `RoPE` at the selected layer.
+    AttentionKeyPostRope,
+    /// The selected query's attention probabilities after eligibility.
+    AttentionProbabilities,
+    /// The complete block residual after the MLP contribution boundary.
+    BlockResidOut,
 }
 
 impl EarliestObservableKind {
     /// Returns the stable canonical value.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
-        "attention_query_post_rope"
+        match self {
+            Self::AttentionQueryPostRope => "attention_query_post_rope",
+            Self::AttentionKeyPostRope => "attention_key_post_rope",
+            Self::AttentionProbabilities => "attention_probabilities",
+            Self::BlockResidOut => "block_resid_out",
+        }
     }
 }
 
@@ -295,11 +495,41 @@ pub struct EarliestObservable {
 }
 
 impl EarliestObservable {
-    /// Creates the only v0 earliest-observable kind.
+    /// Creates a query-post-`RoPE` observation coordinate.
     #[must_use]
     pub const fn attention_query_post_rope(layer: u32, position: u32) -> Self {
         Self {
             kind: EarliestObservableKind::AttentionQueryPostRope,
+            layer,
+            position,
+        }
+    }
+
+    /// Creates a key-post-`RoPE` observation coordinate.
+    #[must_use]
+    pub const fn attention_key_post_rope(layer: u32, position: u32) -> Self {
+        Self {
+            kind: EarliestObservableKind::AttentionKeyPostRope,
+            layer,
+            position,
+        }
+    }
+
+    /// Creates an attention-probability observation coordinate.
+    #[must_use]
+    pub const fn attention_probabilities(layer: u32, position: u32) -> Self {
+        Self {
+            kind: EarliestObservableKind::AttentionProbabilities,
+            layer,
+            position,
+        }
+    }
+
+    /// Creates a complete block-residual observation coordinate.
+    #[must_use]
+    pub const fn block_resid_out(layer: u32, position: u32) -> Self {
+        Self {
+            kind: EarliestObservableKind::BlockResidOut,
             layer,
             position,
         }
@@ -393,14 +623,17 @@ impl VisibilityExpectations {
 /// A bounded descriptive denominator classification for one fault instance.
 ///
 /// These values describe whether an instance is eligible for a future
-/// denominator.  They are not a detection verdict, comparison policy, or
-/// candidate conformance result.  Observational invariance can produce either
-/// an `Equivalent` or `NonTriggered` classification.
+/// denominator. They are not a detection verdict, comparison policy, or
+/// candidate conformance result. An eligible instance records its actual first
+/// bit-differing reference observation; an equivalent instance has none, and a
+/// non-triggered target never reached its injection path.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum InstanceClassification {
-    /// The fault was injected and the declared reference boundary differs
-    /// between clean and faulted runs.
-    Eligible,
+    /// The fault was injected and the clean/faulted reference runs differ.
+    Eligible {
+        /// The actual first observation whose structure or value bits differ.
+        first_difference: EarliestObservable,
+    },
     /// The injection executed, but clean and faulted reference runs were
     /// bit-equivalent.
     Equivalent {
@@ -441,8 +674,8 @@ impl InstanceClassification {
     /// Creates the descriptive eligible classification for an injected fault
     /// whose reference boundary differs from its clean control.
     #[must_use]
-    pub const fn eligible() -> Self {
-        Self::Eligible
+    pub const fn eligible(first_difference: EarliestObservable) -> Self {
+        Self::Eligible { first_difference }
     }
 
     /// Creates an equivalent classification with a bounded reason.
@@ -478,7 +711,7 @@ impl InstanceClassification {
     #[must_use]
     pub const fn kind(&self) -> &'static str {
         match self {
-            Self::Eligible => "eligible",
+            Self::Eligible { .. } => "eligible",
             Self::Equivalent { .. } => "equivalent",
             Self::NonTriggered { .. } => "non_triggered",
         }
@@ -488,7 +721,7 @@ impl InstanceClassification {
     #[must_use]
     pub fn reason(&self) -> Option<&str> {
         match self {
-            Self::Eligible => None,
+            Self::Eligible { .. } => None,
             Self::Equivalent { reason } | Self::NonTriggered { reason } => Some(reason.as_str()),
         }
     }
@@ -500,7 +733,16 @@ impl InstanceClassification {
     /// select a comparison policy.
     #[must_use]
     pub const fn is_eligible(&self) -> bool {
-        matches!(self, Self::Eligible)
+        matches!(self, Self::Eligible { .. })
+    }
+
+    /// Returns the actual first differing reference observation, if eligible.
+    #[must_use]
+    pub const fn first_difference(&self) -> Option<EarliestObservable> {
+        match self {
+            Self::Eligible { first_difference } => Some(*first_difference),
+            Self::Equivalent { .. } | Self::NonTriggered { .. } => None,
+        }
     }
 }
 
@@ -534,7 +776,8 @@ impl GroundTruthSpec {
     /// # Errors
     ///
     /// Returns [`GroundTruthError::Invalid`] for a non-seeded generation
-    /// identity, a nonzero generator version, a zero `RoPE` offset, or an
+    /// identity, a nonzero generator version, a zero `RoPE`/key-position
+    /// offset, an impossible eligible first-difference coordinate, or an
     /// invalid classification reason.
     pub fn new<F>(
         generation: GenerationIdentity,
@@ -572,10 +815,7 @@ impl GroundTruthSpec {
             choice_sequence_digest,
             base_fixture_id,
             clean_control: CleanControl::SameFixtureWithoutFault,
-            earliest_observable: EarliestObservable::attention_query_post_rope(
-                fault.layer(),
-                fault.position(),
-            ),
+            earliest_observable: fault.earliest_observable(),
             fault,
             visibility: VisibilityExpectations::v0(),
             classification,
@@ -769,21 +1009,18 @@ impl GroundTruthSpec {
         if self.clean_control != CleanControl::SameFixtureWithoutFault {
             return Err(invalid("clean_control must be same_fixture_without_fault"));
         }
-        if let SemanticFault::RopePosition(fault) = self.fault
-            && fault.offset() == 0
-        {
-            return Err(invalid("fault.offset must be nonzero"));
+        match self.fault {
+            SemanticFault::RopePosition(fault) if fault.offset() == 0 => {
+                return Err(invalid("fault.offset must be nonzero"));
+            }
+            SemanticFault::KvKeyPositionAdvance(fault) if fault.offset() == 0 => {
+                return Err(invalid("fault.offset must be nonzero"));
+            }
+            _ => {}
         }
-        if self.earliest_observable.kind != EarliestObservableKind::AttentionQueryPostRope {
+        if self.earliest_observable != self.fault.earliest_observable() {
             return Err(invalid(
-                "earliest_observable.kind must be attention_query_post_rope",
-            ));
-        }
-        if self.earliest_observable.layer != self.fault.layer()
-            || self.earliest_observable.position != self.fault.position()
-        {
-            return Err(invalid(
-                "earliest_observable coordinates must equal fault coordinates",
+                "earliest_observable must equal the fault's earliest possible boundary",
             ));
         }
         if self.visibility != VisibilityExpectations::v0() {
@@ -791,7 +1028,7 @@ impl GroundTruthSpec {
                 "visibility must be mathematical_reference observation_available and both candidates not_established",
             ));
         }
-        validate_classification(&self.classification)
+        validate_classification(self.fault, &self.classification)
     }
 }
 
@@ -853,6 +1090,19 @@ enum RawSemanticFault {
         layer: u32,
         position: u32,
     },
+    KvKeyPositionAdvance {
+        layer: u32,
+        position: u32,
+        offset: String,
+    },
+    MlpOutputContributionOmission {
+        layer: u32,
+        position: u32,
+    },
+    AttentionSelfOnlyMask {
+        layer: u32,
+        position: u32,
+    },
 }
 
 impl RawSemanticFault {
@@ -870,6 +1120,27 @@ impl RawSemanticFault {
             Self::WeightTransposition { layer, position } => Ok(
                 SemanticFault::WeightTransposition(WeightTranspositionFault::new(layer, position)),
             ),
+            Self::KvKeyPositionAdvance {
+                layer,
+                position,
+                offset,
+            } => Ok(SemanticFault::KvKeyPositionAdvance(
+                KvKeyPositionAdvanceFault::new(
+                    layer,
+                    position,
+                    parse_i64_decimal(&offset, "fault.offset")?,
+                ),
+            )),
+            Self::MlpOutputContributionOmission { layer, position } => {
+                Ok(SemanticFault::MlpOutputContributionOmission(
+                    MlpOutputContributionOmissionFault::new(layer, position),
+                ))
+            }
+            Self::AttentionSelfOnlyMask { layer, position } => {
+                Ok(SemanticFault::AttentionSelfOnlyMask(
+                    AttentionSelfOnlyMaskFault::new(layer, position),
+                ))
+            }
         }
     }
 
@@ -884,6 +1155,21 @@ impl RawSemanticFault {
                 layer: fault.layer(),
                 position: fault.position(),
             },
+            SemanticFault::KvKeyPositionAdvance(fault) => Self::KvKeyPositionAdvance {
+                layer: fault.layer(),
+                position: fault.position(),
+                offset: fault.offset().to_string(),
+            },
+            SemanticFault::MlpOutputContributionOmission(fault) => {
+                Self::MlpOutputContributionOmission {
+                    layer: fault.layer(),
+                    position: fault.position(),
+                }
+            }
+            SemanticFault::AttentionSelfOnlyMask(fault) => Self::AttentionSelfOnlyMask {
+                layer: fault.layer(),
+                position: fault.position(),
+            },
         }
     }
 }
@@ -892,12 +1178,18 @@ impl RawSemanticFault {
 #[serde(rename_all = "snake_case")]
 enum RawEarliestObservableKind {
     AttentionQueryPostRope,
+    AttentionKeyPostRope,
+    AttentionProbabilities,
+    BlockResidOut,
 }
 
 impl From<RawEarliestObservableKind> for EarliestObservableKind {
     fn from(value: RawEarliestObservableKind) -> Self {
         match value {
             RawEarliestObservableKind::AttentionQueryPostRope => Self::AttentionQueryPostRope,
+            RawEarliestObservableKind::AttentionKeyPostRope => Self::AttentionKeyPostRope,
+            RawEarliestObservableKind::AttentionProbabilities => Self::AttentionProbabilities,
+            RawEarliestObservableKind::BlockResidOut => Self::BlockResidOut,
         }
     }
 }
@@ -906,6 +1198,9 @@ impl From<EarliestObservableKind> for RawEarliestObservableKind {
     fn from(value: EarliestObservableKind) -> Self {
         match value {
             EarliestObservableKind::AttentionQueryPostRope => Self::AttentionQueryPostRope,
+            EarliestObservableKind::AttentionKeyPostRope => Self::AttentionKeyPostRope,
+            EarliestObservableKind::AttentionProbabilities => Self::AttentionProbabilities,
+            EarliestObservableKind::BlockResidOut => Self::BlockResidOut,
         }
     }
 }
@@ -954,15 +1249,27 @@ struct RawVisibilityExpectations {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum RawInstanceClassification {
-    Eligible,
-    Equivalent { reason: String },
-    NonTriggered { reason: String },
+    Eligible {
+        first_difference: RawEarliestObservable,
+    },
+    Equivalent {
+        reason: String,
+    },
+    NonTriggered {
+        reason: String,
+    },
 }
 
 impl RawInstanceClassification {
     fn into_classification(self) -> Result<InstanceClassification, GroundTruthError> {
         match self {
-            Self::Eligible => Ok(InstanceClassification::Eligible),
+            Self::Eligible { first_difference } => {
+                Ok(InstanceClassification::eligible(EarliestObservable {
+                    kind: first_difference.kind.into(),
+                    layer: first_difference.layer,
+                    position: first_difference.position,
+                }))
+            }
             Self::Equivalent { reason } => InstanceClassification::equivalent(reason),
             Self::NonTriggered { reason } => InstanceClassification::non_triggered(reason),
         }
@@ -970,7 +1277,13 @@ impl RawInstanceClassification {
 
     fn from_classification(value: &InstanceClassification) -> Self {
         match value {
-            InstanceClassification::Eligible => Self::Eligible,
+            InstanceClassification::Eligible { first_difference } => Self::Eligible {
+                first_difference: RawEarliestObservable {
+                    kind: first_difference.kind().into(),
+                    layer: first_difference.layer(),
+                    position: first_difference.position(),
+                },
+            },
             InstanceClassification::Equivalent { reason } => Self::Equivalent {
                 reason: reason.as_str().to_owned(),
             },
@@ -1004,9 +1317,45 @@ impl From<RawCleanControl> for CleanControl {
     }
 }
 
-fn validate_classification(value: &InstanceClassification) -> Result<(), GroundTruthError> {
+fn validate_classification(
+    fault: SemanticFault,
+    value: &InstanceClassification,
+) -> Result<(), GroundTruthError> {
     match value {
-        InstanceClassification::Eligible => Ok(()),
+        InstanceClassification::Eligible { first_difference } => {
+            if first_difference.layer() != fault.layer()
+                || first_difference.position() != fault.position()
+            {
+                return Err(invalid(
+                    "classification first_difference coordinates must equal fault coordinates",
+                ));
+            }
+            let kind_is_valid = match fault {
+                SemanticFault::RopePosition(_) => matches!(
+                    first_difference.kind(),
+                    EarliestObservableKind::AttentionQueryPostRope
+                        | EarliestObservableKind::AttentionKeyPostRope
+                ),
+                SemanticFault::WeightTransposition(_) => {
+                    first_difference.kind() == EarliestObservableKind::AttentionQueryPostRope
+                }
+                SemanticFault::KvKeyPositionAdvance(_) => {
+                    first_difference.kind() == EarliestObservableKind::AttentionKeyPostRope
+                }
+                SemanticFault::MlpOutputContributionOmission(_) => {
+                    first_difference.kind() == EarliestObservableKind::BlockResidOut
+                }
+                SemanticFault::AttentionSelfOnlyMask(_) => {
+                    first_difference.kind() == EarliestObservableKind::AttentionProbabilities
+                }
+            };
+            if !kind_is_valid {
+                return Err(invalid(
+                    "classification first_difference kind is invalid for fault",
+                ));
+            }
+            Ok(())
+        }
         InstanceClassification::Equivalent { reason }
         | InstanceClassification::NonTriggered { reason } => {
             validate_reason(reason.as_str().to_owned()).map(|_| ())

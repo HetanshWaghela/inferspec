@@ -19,9 +19,10 @@ pub use execution_provenance::{
     ToolFamily, ToolIdentity, UnavailableReason,
 };
 pub use fault_ground_truth::{
-    CHOICE_SEQUENCE_DIGEST_DOMAIN, ClassificationReason, CleanControl, EarliestObservable,
-    EarliestObservableKind, GroundTruthError, GroundTruthSpec, InstanceClassification, RngIdentity,
-    RopePositionFault, SemanticFault, SemanticFaultKind, VisibilityExpectation,
+    AttentionSelfOnlyMaskFault, CHOICE_SEQUENCE_DIGEST_DOMAIN, ClassificationReason, CleanControl,
+    EarliestObservable, EarliestObservableKind, GroundTruthError, GroundTruthSpec,
+    InstanceClassification, KvKeyPositionAdvanceFault, MlpOutputContributionOmissionFault,
+    RngIdentity, RopePositionFault, SemanticFault, SemanticFaultKind, VisibilityExpectation,
     VisibilityExpectations, WeightTranspositionFault, choice_sequence_digest,
 };
 pub use identity::{BlobDigest, FixtureId, IdParseError, ProfileId, RunId};

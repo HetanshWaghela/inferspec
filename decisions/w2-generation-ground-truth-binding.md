@@ -2,8 +2,8 @@
 
 - **Status:** ACCEPTED for the bounded v0 implementation
 - **Date:** 2026-08-24
-- **Scope:** generator-family identity correction, exact choice retention, and a separate canonical
-  ground-truth artifact for implemented mathematical faults
+- **Scope:** generator-family identity correction, exact choice retention, five semantic reference
+  faults, and replay-derived canonical ground truth
 - **Gate effect:** none; Gate A items 5 and 6 remain open
 
 ## 1. Identity defect and correction
@@ -40,7 +40,8 @@ The artifact binds:
 - the earliest observation boundary that can be affected;
 - mathematical-reference observation availability and explicitly unestablished stock/instrumented
   candidate visibility; and
-- an eligible, equivalent, or non-triggered descriptive classification with a bounded reason.
+- an eligible, equivalent, or non-triggered descriptive classification. Eligible instances carry
+  their actual first bit-differing reference observation; exclusions carry a bounded reason.
 
 The sequence digest covers the documented domain, checked `u64` length, and each choice encoded as
 little-endian `u64`. It deliberately does not claim that a seed or RNG produced those bytes. The
@@ -59,39 +60,45 @@ The artifact covers only operations implemented as mathematical reference semant
    query and key `RoPE` at the selected point.
 2. **`weight_transposition(layer, position)`** — evaluates the selected square canonical Q
    projection as the true row-major transpose without changing source bytes.
+3. **`kv_key_position_advance(layer, position, offset)`** — rotates only the selected key at the
+   checked offset position while preserving Q, V, the original cache append index, and cache shape.
+4. **`mlp_output_contribution_omission(layer, position)`** — computes and observes the selected MLP
+   output but omits only its residual contribution.
+5. **`attention_self_only_mask(layer, position)`** — retains finite raw attention scores, then
+   excludes prior keys from the selected query's softmax and value aggregation.
 
-For both, the earliest possible affected observation is the original-coordinate
-`block[layer].q_post_rope`. “Possible” is load-bearing: symmetric Q weights, zero/invariant values,
-or a transpose-difference nullspace may make an injected operation bit-equivalent. Such an instance
-is classified and excluded rather than forced into a detection denominator.
+The earliest possible boundaries are respectively query-post-`RoPE`, query-post-`RoPE`,
+key-post-`RoPE`, block residual output, and attention probabilities. “Possible” is load-bearing:
+an injected operation may be bit-equivalent. A `RoPE` query can also remain equal while its key is
+the actual first difference. Eligible artifacts therefore record the actual first differing closed
+coordinate, while fully equivalent instances are excluded rather than forced into a denominator.
 
 ## 4. Trust boundary and deliberate omissions
 
-Parsing proves canonical encoding and schema invariants, not truth of the claims. Before a campaign
-accepts an artifact, a higher layer must:
+Parsing proves canonical encoding and schema invariants, not truth of the claims. The
+`inferspec-ground-truth` integration layer establishes one artifact by:
 
-1. reopen the named base fixture;
-2. compare the artifact's generator identity with verified fixture provenance and the reviewed
-   profile;
-3. regenerate the exact seed/RNG choice sequence and match its digest;
-4. validate the fault against the bound model/scenario;
-5. run clean and faulted mathematical references; and
-6. derive, rather than trust, the classification and earliest actual differing observation.
+1. reopening the named base fixture;
+2. replaying the exact seed with the compiled generator, materializing and publishing it in bounded
+   temporary storage, and requiring exact `FixtureId` equality;
+3. comparing verified provenance with the source-controlled reviewed generator-family identity;
+4. retaining the replayed complete choice sequence;
+5. validating and running clean and faulted mathematical references; and
+6. deriving classification and the first differing observation from exact structure and IEEE-754
+   bits rather than accepting either from the caller.
 
 Campaign/corpus identity, candidate results, policy thresholds, verdicts, and adapter visibility
 remain absent. The artifact is not carried inside execution provenance and cannot make an
 unavailable generated fixture admissible.
 
-## 5. Attention-mask deferral
+## 5. Attention observation boundary
 
-A truthful incremental attention-mask fault can suppress one otherwise eligible prior key before
-softmax. Exact masking is mathematical ineligibility, conventionally represented by negative
-infinity, while the current reference observation ABI requires every recorded score to be finite.
-Using `-f64::MAX` would be an approximation and omitting the score would change shape semantics.
-
-Attention-mask implementation is therefore deferred until a reviewed observation/profile decision
-chooses a typed non-finite masked-score representation or a shape-preserving alternative. The
-provisional generator label must not be promoted as a substitute.
+The historical independent validator defines its mask fault as self-only eligibility. The Rust
+reference preserves `attention_scores` as the finite raw pre-mask dot products, then computes the
+selected query's max, exponentials, denominator, probabilities, and value sum over only the current
+key. Thus `attention_probabilities`, not raw scores, is the earliest possible difference. This is
+exact exclusion without `-f64::MAX`, negative-infinity serialization, or a shape change. It is an
+opt-in faulted path, not a redefinition of clean R5 attention.
 
 ## 6. Historical item-1 evidence
 

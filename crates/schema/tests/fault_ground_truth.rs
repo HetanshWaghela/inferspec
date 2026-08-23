@@ -1,8 +1,9 @@
 //! Contract tests for the closed v0 fault-ground-truth artifact.
 
 use inferspec_schema::{
-    BlobDigest, FixtureId, GenerationIdentity, GeneratorKind, GroundTruthSpec,
-    InstanceClassification, RopePositionFault, SemanticFault, WeightTranspositionFault,
+    AttentionSelfOnlyMaskFault, BlobDigest, EarliestObservable, FixtureId, GenerationIdentity,
+    GeneratorKind, GroundTruthSpec, InstanceClassification, KvKeyPositionAdvanceFault,
+    MlpOutputContributionOmissionFault, RopePositionFault, SemanticFault, WeightTranspositionFault,
     canonical_json, choice_sequence_digest,
 };
 use serde_json::{Value, json};
@@ -28,7 +29,7 @@ fn spec(seed: u64, choices: &[u64], offset: i64) -> GroundTruthSpec {
         choices,
         fixture_id(),
         RopePositionFault::new(2, 7, offset),
-        InstanceClassification::eligible(),
+        InstanceClassification::eligible(EarliestObservable::attention_query_post_rope(2, 7)),
     )
     .unwrap()
 }
@@ -40,7 +41,7 @@ fn transposition_spec(seed: u64, choices: &[u64]) -> GroundTruthSpec {
         choices,
         fixture_id(),
         WeightTranspositionFault::new(2, 7),
-        InstanceClassification::eligible(),
+        InstanceClassification::eligible(EarliestObservable::attention_query_post_rope(2, 7)),
     )
     .unwrap()
 }
@@ -57,7 +58,7 @@ fn canonical(value: &Value) -> Vec<u8> {
 fn canonical_bytes_are_exact_and_round_trip_byte_identically() {
     let artifact = spec(42, &[1, 2, 3], -9);
     let bytes = artifact.canonical_json().unwrap();
-    let expected = br#"{"base_fixture_id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","choice_sequence_digest":"26a46fcbf7840f8803ad5baa5205dbc57da380d7ef7fa5077d9de854c3ce6187","classification":{"kind":"eligible"},"clean_control":"same_fixture_without_fault","earliest_observable":{"kind":"attention_query_post_rope","layer":2,"position":7},"fault":{"kind":"rope_position","layer":2,"offset":"-9","position":7},"generation":{"identity":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","kind":"seeded_choice_sequence","version":0},"rng":{"algorithm":"rand_chacha::ChaCha8Rng","crate_version":"0.9.0"},"schema":"inferspec.fault-ground-truth","seed":"42","version":0,"visibility":{"instrumented_candidate":"not_established","mathematical_reference":"observation_available","stock_candidate":"not_established"}}"#;
+    let expected = br#"{"base_fixture_id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","choice_sequence_digest":"26a46fcbf7840f8803ad5baa5205dbc57da380d7ef7fa5077d9de854c3ce6187","classification":{"first_difference":{"kind":"attention_query_post_rope","layer":2,"position":7},"kind":"eligible"},"clean_control":"same_fixture_without_fault","earliest_observable":{"kind":"attention_query_post_rope","layer":2,"position":7},"fault":{"kind":"rope_position","layer":2,"offset":"-9","position":7},"generation":{"identity":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","kind":"seeded_choice_sequence","version":0},"rng":{"algorithm":"rand_chacha::ChaCha8Rng","crate_version":"0.9.0"},"schema":"inferspec.fault-ground-truth","seed":"42","version":0,"visibility":{"instrumented_candidate":"not_established","mathematical_reference":"observation_available","stock_candidate":"not_established"}}"#;
     assert_eq!(bytes, expected);
 
     let decoded = GroundTruthSpec::from_canonical_json(&bytes).unwrap();
@@ -97,7 +98,7 @@ fn full_u64_seed_and_i64_min_offset_are_decimal_strings() {
 fn weight_transposition_has_exact_canonical_shape_and_round_trips() {
     let artifact = transposition_spec(42, &[1, 2, 3]);
     let bytes = artifact.canonical_json().unwrap();
-    let expected = br#"{"base_fixture_id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","choice_sequence_digest":"26a46fcbf7840f8803ad5baa5205dbc57da380d7ef7fa5077d9de854c3ce6187","classification":{"kind":"eligible"},"clean_control":"same_fixture_without_fault","earliest_observable":{"kind":"attention_query_post_rope","layer":2,"position":7},"fault":{"kind":"weight_transposition","layer":2,"position":7},"generation":{"identity":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","kind":"seeded_choice_sequence","version":0},"rng":{"algorithm":"rand_chacha::ChaCha8Rng","crate_version":"0.9.0"},"schema":"inferspec.fault-ground-truth","seed":"42","version":0,"visibility":{"instrumented_candidate":"not_established","mathematical_reference":"observation_available","stock_candidate":"not_established"}}"#;
+    let expected = br#"{"base_fixture_id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","choice_sequence_digest":"26a46fcbf7840f8803ad5baa5205dbc57da380d7ef7fa5077d9de854c3ce6187","classification":{"first_difference":{"kind":"attention_query_post_rope","layer":2,"position":7},"kind":"eligible"},"clean_control":"same_fixture_without_fault","earliest_observable":{"kind":"attention_query_post_rope","layer":2,"position":7},"fault":{"kind":"weight_transposition","layer":2,"position":7},"generation":{"identity":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","kind":"seeded_choice_sequence","version":0},"rng":{"algorithm":"rand_chacha::ChaCha8Rng","crate_version":"0.9.0"},"schema":"inferspec.fault-ground-truth","seed":"42","version":0,"visibility":{"instrumented_candidate":"not_established","mathematical_reference":"observation_available","stock_candidate":"not_established"}}"#;
     assert_eq!(bytes, expected);
     let decoded = GroundTruthSpec::from_canonical_json(&bytes).unwrap();
     assert_eq!(decoded.canonical_json().unwrap(), bytes);
@@ -110,6 +111,143 @@ fn weight_transposition_has_exact_canonical_shape_and_round_trips() {
     let mut irrelevant_offset = value(&artifact);
     irrelevant_offset["fault"]["offset"] = json!("1");
     assert!(GroundTruthSpec::from_canonical_json(&canonical(&irrelevant_offset)).is_err());
+}
+
+#[test]
+fn key_position_advance_and_mlp_contribution_omission_are_closed_and_exact() {
+    let key_advance = GroundTruthSpec::new(
+        generation(),
+        42,
+        &[1, 2, 3],
+        fixture_id(),
+        KvKeyPositionAdvanceFault::new(2, 7, -1),
+        InstanceClassification::eligible(EarliestObservable::attention_key_post_rope(2, 7)),
+    )
+    .unwrap();
+    let key_value = value(&key_advance);
+    assert_eq!(key_value["fault"]["kind"], json!("kv_key_position_advance"));
+    assert_eq!(key_value["fault"]["offset"], json!("-1"));
+    assert_eq!(
+        key_value["earliest_observable"]["kind"],
+        json!("attention_key_post_rope")
+    );
+    assert_eq!(
+        GroundTruthSpec::from_canonical_json(&key_advance.canonical_json().unwrap())
+            .unwrap()
+            .canonical_json()
+            .unwrap(),
+        key_advance.canonical_json().unwrap()
+    );
+
+    let omission = GroundTruthSpec::new(
+        generation(),
+        42,
+        &[1, 2, 3],
+        fixture_id(),
+        MlpOutputContributionOmissionFault::new(2, 7),
+        InstanceClassification::eligible(EarliestObservable::block_resid_out(2, 7)),
+    )
+    .unwrap();
+    let omission_value = value(&omission);
+    assert_eq!(
+        omission_value["fault"]["kind"],
+        json!("mlp_output_contribution_omission")
+    );
+    assert_eq!(
+        omission_value["earliest_observable"]["kind"],
+        json!("block_resid_out")
+    );
+    assert!(omission_value["fault"].get("offset").is_none());
+
+    assert!(
+        GroundTruthSpec::new(
+            generation(),
+            42,
+            &[1],
+            fixture_id(),
+            KvKeyPositionAdvanceFault::new(0, 0, 0),
+            InstanceClassification::eligible(EarliestObservable::attention_key_post_rope(0, 0)),
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn self_only_attention_mask_binds_probability_boundary_and_allows_position_zero_control() {
+    let mask = GroundTruthSpec::new(
+        generation(),
+        42,
+        &[1, 2, 3],
+        fixture_id(),
+        AttentionSelfOnlyMaskFault::new(2, 7),
+        InstanceClassification::eligible(EarliestObservable::attention_probabilities(2, 7)),
+    )
+    .unwrap();
+    let mask_value = value(&mask);
+    assert_eq!(
+        mask_value["fault"]["kind"],
+        json!("attention_self_only_mask")
+    );
+    assert_eq!(
+        mask_value["earliest_observable"]["kind"],
+        json!("attention_probabilities")
+    );
+    assert_eq!(
+        GroundTruthSpec::from_canonical_json(&mask.canonical_json().unwrap())
+            .unwrap()
+            .canonical_json()
+            .unwrap(),
+        mask.canonical_json().unwrap()
+    );
+
+    let no_prior_keys = GroundTruthSpec::new(
+        generation(),
+        42,
+        &[1],
+        fixture_id(),
+        AttentionSelfOnlyMaskFault::new(0, 0),
+        InstanceClassification::equivalent("selected query has no prior keys").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(no_prior_keys.classification().kind(), "equivalent");
+    assert_eq!(no_prior_keys.classification().first_difference(), None);
+}
+
+#[test]
+fn eligible_records_the_actual_first_difference_and_rejects_impossible_points() {
+    let later_key = GroundTruthSpec::new(
+        generation(),
+        42,
+        &[1],
+        fixture_id(),
+        RopePositionFault::new(2, 7, 1),
+        InstanceClassification::eligible(EarliestObservable::attention_key_post_rope(2, 7)),
+    )
+    .unwrap();
+    assert_eq!(
+        later_key.classification().first_difference(),
+        Some(EarliestObservable::attention_key_post_rope(2, 7))
+    );
+
+    let wrong_kind = GroundTruthSpec::new(
+        generation(),
+        42,
+        &[1],
+        fixture_id(),
+        WeightTranspositionFault::new(2, 7),
+        InstanceClassification::eligible(EarliestObservable::attention_key_post_rope(2, 7)),
+    );
+    assert!(wrong_kind.is_err());
+
+    let wrong_coordinate = GroundTruthSpec::new(
+        generation(),
+        42,
+        &[1],
+        fixture_id(),
+        RopePositionFault::new(2, 7, 1),
+        InstanceClassification::eligible(EarliestObservable::attention_query_post_rope(2, 8)),
+    );
+    assert!(wrong_coordinate.is_err());
 }
 
 #[test]

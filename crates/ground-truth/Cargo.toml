@@ -1,0 +1,19 @@
+[package]
+name = "inferspec-ground-truth"
+description = "End-to-end binding of generated fixtures to mathematical fault ground truth"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+inferspec-fixture = { path = "../fixture", version = "=0.1.0" }
+inferspec-gen = { path = "../gen", version = "=0.1.0" }
+inferspec-provenance = { path = "../provenance", version = "=0.1.0" }
+inferspec-reference = { path = "../reference", version = "=0.1.0" }
+inferspec-schema = { path = "../schema", version = "=0.1.0" }
+tempfile = "=3.27.0"
+thiserror = "=2.0.18"

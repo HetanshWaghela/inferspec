@@ -1,14 +1,14 @@
 # InferSpec execution plan — Gate A completion
 
-- **Status:** Revision 14 accepted for execution. The execution-surface course correction is
+- **Status:** Revision 15 accepted for execution. The execution-surface course correction is
   active, WI-1/WI-2, W2.1, and R1 are complete, and Gate A item 1 is satisfied by a single
-  predeclared 1,000/1,000 structural-validity campaign. W2.2 has a separate canonical
-  ground-truth artifact for accepted mathematical `RoPE` and Q-weight-transposition operators but
-  remains open. Items 3 and 7 retain their focused evidence.
+  predeclared 1,000/1,000 structural-validity campaign. W2.2 has canonical identities and
+  replay-derived ground truth for all five mathematical reference fault operators, but remains open
+  on campaign/corpus binding. Items 3 and 7 retain their focused evidence.
   Items 2, 4, 5, 6, 8, and 9 remain open. This status authorizes no product claim or trusted replay.
 - **Approval date:** 2026-08-24
 - **Evidence snapshot:** 2026-08-24
-- **Revision:** 14 — latest execution plan. See §10.
+- **Revision:** 15 — latest execution plan. See §10.
 - **Owner:** InferSpec architect
 - **Governing source:** [`inferspec_final_flexible_plan.md`](inferspec_final_flexible_plan.md).
   That document remains normative. If this plan conflicts with it, the governing plan wins.
@@ -413,11 +413,12 @@ token change or act as an undeclared threshold.
 
 #### W2.2 — fault and ground-truth schema (S-M)
 
-**Status:** IN PROGRESS. Revision 14 accepts a separate canonical artifact for opt-in mathematical
-reference-level `RoPE` position and Q-weight-transposition faults, their clean control, generation
-binding, earliest possible observation, visibility boundary, and explicit exclusions. The other
-three semantic operators plus campaign/corpus binding remain open. Attention masking is blocked on
-a reviewed exact masked-score representation under the finite-observation ABI.
+**Status:** IN PROGRESS. Revision 15 accepts a separate canonical artifact and replay-derived
+binding for all five opt-in mathematical reference faults: `RoPE` position, Q-weight transposition,
+KV-key position advance at the original cache slot, MLP output-contribution omission, and self-only
+attention eligibility. The artifact binds the clean control, generator instance, earliest possible
+boundary, actual first difference for eligible cases, visibility boundary, and explicit
+exclusions. Campaign/corpus binding remains open.
 
 Define canonical identities for:
 
@@ -758,6 +759,18 @@ digest, or unavailable required field is not trusted admission.
 ---
 
 ## 10. Revision history
+
+**Revision 15 (2026-08-24)** — completes the five mathematical reference fault semantics without
+reinterpreting the generator's provisional source-weight labels. It adds key-only position advance
+at the original cache slot, omission of an already-computed MLP residual contribution, and a
+self-only attention-eligibility fault whose raw finite scores stay unchanged and whose first
+possible difference is probabilities. The schema now records an eligible instance's actual first
+bit-differing closed observation, covering the valid `RoPE` case where query bits stay equal but key
+bits differ. `inferspec-ground-truth` replays and republishes the seed in bounded temporary storage,
+requires exact fixture identity and reviewed family provenance, runs clean/faulted references, and
+derives classification rather than trusting the caller. Physical cache-slot movement and missing
+tensor artifacts remain separate questions. Campaign/corpus identity, candidate visibility,
+detection/localization evidence, comparison policy, and Gate A items 5/6 remain open.
 
 **Revision 14 (2026-08-24)** — corrects the WI-1 materializer's generator identity: immutable
 execution provenance now uses the source-controlled reviewed-profile family identity, while full

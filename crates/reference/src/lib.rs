@@ -110,6 +110,82 @@ pub enum ReferenceFaultError {
     /// Computing the evaluated-position count overflowed before a fault was applied.
     #[error("fault evaluated-position arithmetic overflowed")]
     EvaluatedPositionsArithmeticOverflow,
+    /// The requested decoder layer does not exist for a KV-key position-advance fault.
+    #[error(
+        "KV-key position-advance fault layer {layer} is outside model layer count {layer_count}"
+    )]
+    KvKeyPositionAdvanceLayerOutOfBounds {
+        /// Requested zero-based decoder layer.
+        layer: u32,
+        /// Number of decoder layers in the bound model.
+        layer_count: u32,
+    },
+    /// The requested position is not actually evaluated for a KV-key position-advance fault.
+    #[error(
+        "KV-key position-advance fault position {position} is not among {evaluated_positions} evaluated positions"
+    )]
+    KvKeyPositionAdvancePositionNotEvaluated {
+        /// Requested zero-based execution position.
+        position: u32,
+        /// Number of positions the scenario actually evaluates.
+        evaluated_positions: u32,
+    },
+    /// A zero offset would leave the KV-key position unchanged.
+    #[error("KV-key position-advance fault offset must be nonzero")]
+    KvKeyPositionAdvanceZeroOffset,
+    /// Computing the signed KV-key position overflowed.
+    #[error("KV-key position-advance fault position arithmetic overflowed")]
+    KvKeyPositionAdvanceArithmeticOverflow,
+    /// The KV-key position after applying the offset is outside the model context window.
+    #[error(
+        "KV-key position-advance fault offset position {shifted_position} is outside model context length {context_length}"
+    )]
+    KvKeyPositionAdvanceContextOutOfBounds {
+        /// Signed key position after applying the requested offset.
+        shifted_position: i64,
+        /// Maximum number of positions supported by the bound model.
+        context_length: u32,
+    },
+    /// The requested decoder layer does not exist for an MLP-output contribution omission.
+    #[error(
+        "MLP-output contribution omission fault layer {layer} is outside model layer count {layer_count}"
+    )]
+    MlpOutputContributionOmissionLayerOutOfBounds {
+        /// Requested zero-based decoder layer.
+        layer: u32,
+        /// Number of decoder layers in the bound model.
+        layer_count: u32,
+    },
+    /// The requested position is not actually evaluated for an MLP-output contribution omission.
+    #[error(
+        "MLP-output contribution omission fault position {position} is not among {evaluated_positions} evaluated positions"
+    )]
+    MlpOutputContributionOmissionPositionNotEvaluated {
+        /// Requested zero-based execution position.
+        position: u32,
+        /// Number of positions the scenario actually evaluates.
+        evaluated_positions: u32,
+    },
+    /// The requested decoder layer does not exist for a self-only attention-mask fault.
+    #[error(
+        "attention self-only mask fault layer {layer} is outside model layer count {layer_count}"
+    )]
+    AttentionSelfOnlyMaskLayerOutOfBounds {
+        /// Requested zero-based decoder layer.
+        layer: u32,
+        /// Number of decoder layers in the bound model.
+        layer_count: u32,
+    },
+    /// The requested position is not actually evaluated for a self-only attention-mask fault.
+    #[error(
+        "attention self-only mask fault position {position} is not among {evaluated_positions} evaluated positions"
+    )]
+    AttentionSelfOnlyMaskPositionNotEvaluated {
+        /// Requested zero-based execution position.
+        position: u32,
+        /// Number of positions the scenario actually evaluates.
+        evaluated_positions: u32,
+    },
 }
 
 /// One opt-in, execution-level `RoPE` position perturbation.
@@ -160,6 +236,12 @@ pub enum ReferenceFaultPlan {
     RopePosition(RopePositionFault),
     /// Evaluate one canonical query projection as its row-major transpose at one execution point.
     WeightTransposition(WeightTranspositionFault),
+    /// Pass an offset position to only the key `RoPE` at one execution point.
+    KvKeyPositionAdvance(KvKeyPositionAdvanceFault),
+    /// Omit the MLP output contribution from the residual at one execution point.
+    MlpOutputContributionOmission(MlpOutputContributionOmissionFault),
+    /// Exclude prior cache keys from attention at one execution point.
+    AttentionSelfOnlyMask(AttentionSelfOnlyMaskFault),
 }
 
 impl ReferenceFaultPlan {
@@ -232,8 +314,186 @@ impl From<WeightTranspositionFault> for ReferenceFaultPlan {
     }
 }
 
+/// One opt-in, execution-level key-only `RoPE` position perturbation.
+///
+/// At the selected `(layer, position)`, the query uses the canonical position while the key
+/// uses the checked offset position. The value projection, cache append index, observation
+/// coordinates, and every other scalar operation remain clean. The earliest possible affected
+/// observation is the original-coordinate `block[layer].k_post_rope`. This is mathematical
+/// ground truth only; it does not establish candidate visibility or Gate A item 5 or 6.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KvKeyPositionAdvanceFault {
+    layer: u32,
+    position: u32,
+    offset: i64,
+}
+
+impl KvKeyPositionAdvanceFault {
+    /// Creates a key-only position-advance fault at one evaluated point.
+    #[must_use]
+    pub const fn new(layer: u32, position: u32, offset: i64) -> Self {
+        Self {
+            layer,
+            position,
+            offset,
+        }
+    }
+
+    /// Returns the zero-based decoder layer.
+    #[must_use]
+    pub const fn layer(self) -> u32 {
+        self.layer
+    }
+
+    /// Returns the zero-based evaluated position.
+    #[must_use]
+    pub const fn position(self) -> u32 {
+        self.position
+    }
+
+    /// Returns the signed key position offset.
+    #[must_use]
+    pub const fn offset(self) -> i64 {
+        self.offset
+    }
+}
+
+impl ReferenceFaultPlan {
+    /// Wraps a [`KvKeyPositionAdvanceFault`] as a reference fault plan.
+    #[must_use]
+    pub const fn kv_key_position_advance(fault: KvKeyPositionAdvanceFault) -> Self {
+        Self::KvKeyPositionAdvance(fault)
+    }
+}
+
+impl From<KvKeyPositionAdvanceFault> for ReferenceFaultPlan {
+    fn from(fault: KvKeyPositionAdvanceFault) -> Self {
+        Self::kv_key_position_advance(fault)
+    }
+}
+
+/// One opt-in, execution-level MLP output contribution omission.
+///
+/// At the selected `(layer, position)`, the reference still computes and observes `mlp_out`, but
+/// omits adding it to `post_attention_residual` before recording `resid_out`. The source tensor
+/// inventory, MLP arithmetic, cache coordinates, and every other scalar operation remain clean.
+/// The earliest possible affected observation is the original-coordinate
+/// `block[layer].resid_out`. This is mathematical ground truth only; a zero MLP output can make
+/// the run observationally equivalent, and the fault does not establish candidate visibility or
+/// Gate A item 5 or 6.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MlpOutputContributionOmissionFault {
+    layer: u32,
+    position: u32,
+}
+
+impl MlpOutputContributionOmissionFault {
+    /// Creates an MLP output contribution omission at one evaluated point.
+    #[must_use]
+    pub const fn new(layer: u32, position: u32) -> Self {
+        Self { layer, position }
+    }
+
+    /// Returns the zero-based decoder layer.
+    #[must_use]
+    pub const fn layer(self) -> u32 {
+        self.layer
+    }
+
+    /// Returns the zero-based evaluated position.
+    #[must_use]
+    pub const fn position(self) -> u32 {
+        self.position
+    }
+}
+
+impl ReferenceFaultPlan {
+    /// Wraps a [`MlpOutputContributionOmissionFault`] as a reference fault plan.
+    #[must_use]
+    pub const fn mlp_output_contribution_omission(
+        fault: MlpOutputContributionOmissionFault,
+    ) -> Self {
+        Self::MlpOutputContributionOmission(fault)
+    }
+}
+
+impl From<MlpOutputContributionOmissionFault> for ReferenceFaultPlan {
+    fn from(fault: MlpOutputContributionOmissionFault) -> Self {
+        Self::mlp_output_contribution_omission(fault)
+    }
+}
+
+/// One opt-in, execution-level self-only attention mask.
+///
+/// At the selected `(layer, position)`, the reference computes and observes the same finite raw
+/// attention scores as the clean run, then includes only the current cache key in the softmax and
+/// value aggregation. Prior-key probabilities are exactly zero and the self probability is
+/// exactly one. Position zero has an empty prior-key set and is therefore observationally
+/// equivalent. The earliest possible affected observation is the original-coordinate
+/// `block[layer].attention_probabilities`. This is mathematical ground truth only; it does not
+/// establish candidate visibility or Gate A item 5 or 6.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttentionSelfOnlyMaskFault {
+    layer: u32,
+    position: u32,
+}
+
+impl AttentionSelfOnlyMaskFault {
+    /// Creates a self-only attention-mask fault at one evaluated point.
+    #[must_use]
+    pub const fn new(layer: u32, position: u32) -> Self {
+        Self { layer, position }
+    }
+
+    /// Returns the zero-based decoder layer.
+    #[must_use]
+    pub const fn layer(self) -> u32 {
+        self.layer
+    }
+
+    /// Returns the zero-based evaluated position.
+    #[must_use]
+    pub const fn position(self) -> u32 {
+        self.position
+    }
+}
+
+impl ReferenceFaultPlan {
+    /// Wraps an [`AttentionSelfOnlyMaskFault`] as a reference fault plan.
+    #[must_use]
+    pub const fn attention_self_only_mask(fault: AttentionSelfOnlyMaskFault) -> Self {
+        Self::AttentionSelfOnlyMask(fault)
+    }
+}
+
+impl From<AttentionSelfOnlyMaskFault> for ReferenceFaultPlan {
+    fn from(fault: AttentionSelfOnlyMaskFault) -> Self {
+        Self::attention_self_only_mask(fault)
+    }
+}
+
 impl From<inferspec_schema::WeightTranspositionFault> for WeightTranspositionFault {
     fn from(fault: inferspec_schema::WeightTranspositionFault) -> Self {
+        Self::new(fault.layer(), fault.position())
+    }
+}
+
+impl From<inferspec_schema::KvKeyPositionAdvanceFault> for KvKeyPositionAdvanceFault {
+    fn from(fault: inferspec_schema::KvKeyPositionAdvanceFault) -> Self {
+        Self::new(fault.layer(), fault.position(), fault.offset())
+    }
+}
+
+impl From<inferspec_schema::MlpOutputContributionOmissionFault>
+    for MlpOutputContributionOmissionFault
+{
+    fn from(fault: inferspec_schema::MlpOutputContributionOmissionFault) -> Self {
+        Self::new(fault.layer(), fault.position())
+    }
+}
+
+impl From<inferspec_schema::AttentionSelfOnlyMaskFault> for AttentionSelfOnlyMaskFault {
+    fn from(fault: inferspec_schema::AttentionSelfOnlyMaskFault) -> Self {
         Self::new(fault.layer(), fault.position())
     }
 }
@@ -246,6 +506,15 @@ impl From<inferspec_schema::SemanticFault> for ReferenceFaultPlan {
             }
             inferspec_schema::SemanticFault::WeightTransposition(fault) => {
                 Self::weight_transposition(fault.into())
+            }
+            inferspec_schema::SemanticFault::KvKeyPositionAdvance(fault) => {
+                Self::kv_key_position_advance(fault.into())
+            }
+            inferspec_schema::SemanticFault::MlpOutputContributionOmission(fault) => {
+                Self::mlp_output_contribution_omission(fault.into())
+            }
+            inferspec_schema::SemanticFault::AttentionSelfOnlyMask(fault) => {
+                Self::attention_self_only_mask(fault.into())
             }
         }
     }
@@ -538,9 +807,31 @@ struct ValidatedWeightTranspositionFault {
 }
 
 #[derive(Debug, Clone, Copy)]
+struct ValidatedKvKeyPositionAdvanceFault {
+    layer: u32,
+    position: u32,
+    shifted_position: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ValidatedMlpOutputContributionOmissionFault {
+    layer: u32,
+    position: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ValidatedAttentionSelfOnlyMaskFault {
+    layer: u32,
+    position: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
 enum ValidatedFault {
     RopePosition(ValidatedRopePositionFault),
     WeightTransposition(ValidatedWeightTranspositionFault),
+    KvKeyPositionAdvance(ValidatedKvKeyPositionAdvanceFault),
+    MlpOutputContributionOmission(ValidatedMlpOutputContributionOmissionFault),
+    AttentionSelfOnlyMask(ValidatedAttentionSelfOnlyMaskFault),
 }
 
 /// Bound scalar reference model.
@@ -614,10 +905,15 @@ impl ReferenceModel {
     ///
     /// A [`RopePositionFault`] passes the checked offset position to both query and key `RoPE` at
     /// exactly the selected `(layer, position)`. A [`WeightTranspositionFault`] evaluates only
-    /// the selected query projection as its true row-major transpose; all other operations and
-    /// observation coordinates remain unchanged. The result is mathematical ground truth only;
-    /// it is not candidate detection/localization evidence and does not establish Gate A item 5
-    /// or 6.
+    /// the selected query projection as its true row-major transpose. A
+    /// [`KvKeyPositionAdvanceFault`] keeps query `RoPE` canonical while passing its checked
+    /// offset position only to key `RoPE`. An [`MlpOutputContributionOmissionFault`] still
+    /// computes and observes `mlp_out` but omits its residual addition at the selected point.
+    /// An [`AttentionSelfOnlyMaskFault`] keeps raw attention scores unchanged while including
+    /// only the current key in softmax and value aggregation at the selected point.
+    /// All other operations and observation coordinates remain unchanged. The result is
+    /// mathematical ground truth only; it is not candidate detection/localization evidence and
+    /// does not establish Gate A item 5 or 6.
     ///
     /// # Errors
     ///
@@ -688,6 +984,10 @@ impl ReferenceModel {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeping the closed fault validation matrix contiguous makes it auditable"
+    )]
     fn validate_fault(
         &self,
         scenario: &ScenarioSpec,
@@ -786,6 +1086,109 @@ impl ReferenceModel {
                     },
                 ))
             }
+            ReferenceFaultPlan::KvKeyPositionAdvance(fault) => {
+                if fault.layer >= self.model.layer_count() {
+                    return Err(ReferenceFaultError::KvKeyPositionAdvanceLayerOutOfBounds {
+                        layer: fault.layer,
+                        layer_count: self.model.layer_count(),
+                    }
+                    .into());
+                }
+
+                let evaluated_positions = evaluated_positions(scenario)?;
+                if fault.position >= evaluated_positions {
+                    return Err(
+                        ReferenceFaultError::KvKeyPositionAdvancePositionNotEvaluated {
+                            position: fault.position,
+                            evaluated_positions,
+                        }
+                        .into(),
+                    );
+                }
+                if fault.offset == 0 {
+                    return Err(ReferenceFaultError::KvKeyPositionAdvanceZeroOffset.into());
+                }
+
+                let shifted_position = i64::from(fault.position)
+                    .checked_add(fault.offset)
+                    .ok_or(ReferenceFaultError::KvKeyPositionAdvanceArithmeticOverflow)?;
+                if shifted_position < 0
+                    || shifted_position >= i64::from(self.model.context_length())
+                {
+                    return Err(
+                        ReferenceFaultError::KvKeyPositionAdvanceContextOutOfBounds {
+                            shifted_position,
+                            context_length: self.model.context_length(),
+                        }
+                        .into(),
+                    );
+                }
+                let shifted_position = u32::try_from(shifted_position)
+                    .map_err(|_| ReferenceFaultError::KvKeyPositionAdvanceArithmeticOverflow)?;
+                Ok(ValidatedFault::KvKeyPositionAdvance(
+                    ValidatedKvKeyPositionAdvanceFault {
+                        layer: fault.layer,
+                        position: fault.position,
+                        shifted_position,
+                    },
+                ))
+            }
+            ReferenceFaultPlan::MlpOutputContributionOmission(fault) => {
+                if fault.layer >= self.model.layer_count() {
+                    return Err(
+                        ReferenceFaultError::MlpOutputContributionOmissionLayerOutOfBounds {
+                            layer: fault.layer,
+                            layer_count: self.model.layer_count(),
+                        }
+                        .into(),
+                    );
+                }
+
+                let evaluated_positions = evaluated_positions(scenario)?;
+                if fault.position >= evaluated_positions {
+                    return Err(
+                        ReferenceFaultError::MlpOutputContributionOmissionPositionNotEvaluated {
+                            position: fault.position,
+                            evaluated_positions,
+                        }
+                        .into(),
+                    );
+                }
+
+                Ok(ValidatedFault::MlpOutputContributionOmission(
+                    ValidatedMlpOutputContributionOmissionFault {
+                        layer: fault.layer,
+                        position: fault.position,
+                    },
+                ))
+            }
+            ReferenceFaultPlan::AttentionSelfOnlyMask(fault) => {
+                if fault.layer >= self.model.layer_count() {
+                    return Err(ReferenceFaultError::AttentionSelfOnlyMaskLayerOutOfBounds {
+                        layer: fault.layer,
+                        layer_count: self.model.layer_count(),
+                    }
+                    .into());
+                }
+
+                let evaluated_positions = evaluated_positions(scenario)?;
+                if fault.position >= evaluated_positions {
+                    return Err(
+                        ReferenceFaultError::AttentionSelfOnlyMaskPositionNotEvaluated {
+                            position: fault.position,
+                            evaluated_positions,
+                        }
+                        .into(),
+                    );
+                }
+
+                Ok(ValidatedFault::AttentionSelfOnlyMask(
+                    ValidatedAttentionSelfOnlyMaskFault {
+                        layer: fault.layer,
+                        position: fault.position,
+                    },
+                ))
+            }
         }
     }
 
@@ -862,25 +1265,31 @@ impl ReferenceModel {
                     .tensor(&format!("{prefix}.self_attn.v_proj.weight"))?,
                 &attention_norm,
             )?;
-            let rope_position = match fault {
+            let (query_rope_position, key_rope_position) = match fault {
                 Some(ValidatedFault::RopePosition(fault))
                     if u32::try_from(layer).is_ok_and(|layer| layer == fault.layer)
                         && fault.position == position =>
                 {
-                    fault.shifted_position
+                    (fault.shifted_position, fault.shifted_position)
                 }
-                _ => position,
+                Some(ValidatedFault::KvKeyPositionAdvance(fault))
+                    if u32::try_from(layer).is_ok_and(|layer| layer == fault.layer)
+                        && fault.position == position =>
+                {
+                    (position, fault.shifted_position)
+                }
+                _ => (position, position),
             };
             let query = rotate_heads(
                 &query,
                 self.model.query_head_count(),
-                rope_position,
+                query_rope_position,
                 self.model.rope_theta(),
             )?;
             let key = rotate_heads(
                 &key,
                 self.model.kv_head_count(),
-                rope_position,
+                key_rope_position,
                 self.model.rope_theta(),
             )?;
             observe(
@@ -911,11 +1320,18 @@ impl ReferenceModel {
             cache
                 .values
                 .push(split_heads(&value, self.model.kv_head_count()));
+            let self_only_mask = matches!(
+                fault,
+                Some(ValidatedFault::AttentionSelfOnlyMask(fault))
+                    if u32::try_from(layer).is_ok_and(|layer| layer == fault.layer)
+                        && fault.position == position
+            );
             let (attention_values, scores, probabilities) = attention(
                 &query,
                 self.model.query_head_count(),
                 self.model.kv_head_count(),
                 cache,
+                self_only_mask,
             )?;
             let cache_len = u32::try_from(cache.keys.len()).map_err(|_| {
                 ReferenceError::InvalidEvaluation("cache length exceeds u32".into())
@@ -1021,8 +1437,16 @@ impl ReferenceModel {
                 &[self.model.hidden_size()],
                 &mlp_out,
             )?;
-            for index in 0..hidden {
-                residual[index] += mlp_out[index];
+            let omit_mlp_output = matches!(
+                fault,
+                Some(ValidatedFault::MlpOutputContributionOmission(fault))
+                    if u32::try_from(layer).is_ok_and(|layer| layer == fault.layer)
+                        && fault.position == position
+            );
+            if !omit_mlp_output {
+                for index in 0..hidden {
+                    residual[index] += mlp_out[index];
+                }
             }
             ensure_finite(&residual, "MLP residual")?;
             observe(
@@ -1213,6 +1637,7 @@ fn attention(
     query_heads: u32,
     kv_heads: u32,
     cache: &LayerCache,
+    self_only_mask: bool,
 ) -> Result<AttentionResult, ReferenceError> {
     let query_vectors = split_heads(query, query_heads);
     let head_dim = query_vectors[0].len();
@@ -1232,10 +1657,26 @@ fn attention(
             }
             scores.push(dot / libm::sqrt(f64::from(head_dim_u32)));
         }
-        let maximum = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let first_eligible = if self_only_mask {
+            scores.len().checked_sub(1).ok_or_else(|| {
+                ReferenceError::InvalidEvaluation(
+                    "self-only attention mask has no current cache key".into(),
+                )
+            })?
+        } else {
+            0
+        };
+        let maximum = scores[first_eligible..]
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max);
         let mut denominator = 0.0;
         let mut probabilities = Vec::with_capacity(scores.len());
-        for &score in &scores {
+        for (index, &score) in scores.iter().enumerate() {
+            if index < first_eligible {
+                probabilities.push(0.0);
+                continue;
+            }
             let numerator = libm::exp(score - maximum);
             probabilities.push(numerator);
             denominator += numerator;
@@ -1245,6 +1686,9 @@ fn attention(
         }
         let mut head_output = vec![0.0; head_dim];
         for (position, &probability) in probabilities.iter().enumerate() {
+            if position < first_eligible {
+                continue;
+            }
             for (component, output_value) in head_output.iter_mut().enumerate() {
                 *output_value += probability * cache.values[position][kv_head][component];
             }

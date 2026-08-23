@@ -3,8 +3,8 @@
 - **Status:** ACCEPTED and implemented for the bounded scope below
 - **Date:** 2026-08-24
 - **Authority:** delegated autonomous engineering authority for this session
-- **Scope:** generator pairing honesty plus mathematical reference-level `RoPE` position and Q
-  weight-transposition faults
+- **Scope:** generator pairing honesty plus explicit mathematical reference semantics for all five
+  historical validator fault classes
 - **Gate effect:** none; Gate A items 5 and 6 remain open
 
 ## 1. Finding
@@ -38,7 +38,7 @@ This pairing contract is regression-tested across multiple seeds and every label
 
 ## 3. Accepted semantic `RoPE` fault
 
-The scalar reference evaluator now supports one opt-in mathematical fault plan:
+The scalar reference evaluator supports this opt-in mathematical fault plan:
 
 ```text
 RopePositionFault(layer, position, nonzero signed offset)
@@ -57,18 +57,36 @@ block[layer].q_post_rope at the original execution position
 ```
 
 The accepted nondegenerate test fixture changes both query and key there and has no earlier
-difference. A fixture whose values make the transform observationally invariant must instead be
-classified as equivalent/non-triggered; the injection boundary alone does not manufacture a
-detection denominator. Tests also establish bit-deterministic faulted replay, typed invalid-plan
-failures, decode-position targeting, and unchanged clean-run behavior.
+difference. If query bits remain equal but key bits differ, the actual first difference is the
+selected `k_post_rope`, not a fabricated query difference. Only a fully bit-equivalent reference
+run is classified equivalent and excluded. Tests also establish bit-deterministic faulted replay,
+typed invalid-plan failures, decode-position targeting, and unchanged clean-run behavior.
 
-## 4. Accepted semantic weight-transposition fault
+## 4. Accepted remaining semantic faults
 
-The second accepted semantic operator evaluates the selected square canonical Q projection as its
-true row-major transpose, without mutating source weights. Its earliest possible affected boundary
-is also `block[layer].q_post_rope`; symmetric weights or a transpose-difference nullspace are
-explicit equivalent controls. Exact identity/location/control/visibility and exclusion semantics
-for both implemented operators are defined separately in
+The other four historical validator labels now have narrow names that state their actual operation:
+
+1. **Q weight transposition** evaluates the selected square canonical Q projection as its true
+   row-major transpose without mutating source weights. Its earliest possible boundary is
+   `block[layer].q_post_rope`; symmetric weights and transpose-difference nullspaces are equivalent
+   controls.
+2. **KV-key position advance** rotates only the selected key with a checked offset position. Query
+   position, V, the K/V pair's original append index, and cache shape stay clean. This is not a
+   cache-slot move. Its earliest possible boundary is `block[layer].k_post_rope`.
+3. **MLP output-contribution omission** still computes and observes `mlp_out`, but omits its
+   addition to the post-attention residual at the selected point. This is not a missing tensor. Its
+   earliest possible boundary is `block[layer].resid_out`; a zero MLP output is an equivalent
+   control.
+4. **Self-only attention mask** preserves the finite raw dot-product score observation, then makes
+   every prior key mathematically ineligible for the selected query's max, exponential,
+   denominator, and value aggregation. Prior probabilities become zero and self probability one.
+   Its earliest possible boundary is `block[layer].attention_probabilities`; position zero is an
+   equivalent empty-prior control.
+
+The attention distinction is explicit: `attention_scores` is a raw pre-mask diagnostic boundary,
+while `attention_probabilities` reflects the faulted eligibility set. No finite sentinel stands in
+for negative infinity and no observation shape changes. Exact identity, location, control,
+visibility, actual-first-difference, and exclusion semantics are defined separately in
 `w2-generation-ground-truth-binding.md`.
 
 ## 5. Deliberate limits
@@ -82,16 +100,14 @@ These are mathematical reference ground truths only. They are not:
 - a comparison-policy decision; or
 - Gate A item-5 or item-6 evidence.
 
-Attention-mask, KV-position-advance, and tensor-omission semantic faults remain unimplemented.
-Attention masking is specifically blocked on a reviewed representation for mathematically masked
-scores under the finite-observation ABI. W2.2 still owes the remaining semantic operators and
-campaign/corpus binding.
+All five mathematical reference operators are implemented. Generic physical cache-slot movement
+and physical tensor deletion are deliberately not aliases for the accepted key-position and MLP
+contribution faults. They remain separate invalid-artifact/cache-model questions. W2.2 still owes
+campaign/corpus binding and execution evidence.
 
 ## 6. Revisit trigger
 
-Before either implemented fault enters a candidate campaign, cross-check its canonical artifact
-against verified fixture provenance and a reproduced mathematical reference classification. Before
-any remaining fault enters the schema, define an injection boundary with the exact named semantics
-and predeclare the clean control plus earliest possible observation. Provisional generator labels
-may then be replaced or migrated; they must never be silently reinterpreted as completed semantic
-operators.
+Before any implemented fault enters a candidate campaign, derive its canonical artifact from a
+replayed, content-identical published bundle and clean/faulted mathematical reference traces. The
+provisional generator labels may later be migrated to these operators, but must never be silently
+reinterpreted as runtime semantics or used as detection evidence.

@@ -6,6 +6,7 @@ members = [
     "crates/closure",
     "crates/fixture",
     "crates/gen",
+    "crates/ground-truth",
     "crates/normalize",
     "crates/oracles",
     "crates/provenance",

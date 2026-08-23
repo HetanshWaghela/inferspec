@@ -302,6 +302,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "inferspec-ground-truth"
+version = "0.1.0"
+dependencies = [
+ "inferspec-fixture",
+ "inferspec-gen",
+ "inferspec-provenance",
+ "inferspec-reference",
+ "inferspec-schema",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "inferspec-normalize"
 version = "0.1.0"
 dependencies = [
