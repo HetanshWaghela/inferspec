@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 inferspec-fixture = { path = "../fixture", version = "=0.1.0" }
+inferspec-provenance = { path = "../provenance", version = "=0.1.0" }
 inferspec-schema = { path = "../schema", version = "=0.1.0" }
 rand = "=0.9.5"
 rand_chacha = "=0.9.0"

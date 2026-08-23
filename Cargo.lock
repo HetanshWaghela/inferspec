@@ -290,6 +290,7 @@ name = "inferspec-gen"
 version = "0.1.0"
 dependencies = [
  "inferspec-fixture",
+ "inferspec-provenance",
  "inferspec-reference",
  "inferspec-schema",
  "rand",

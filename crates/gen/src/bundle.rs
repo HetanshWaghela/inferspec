@@ -17,8 +17,11 @@ use std::io;
 use std::path::Path;
 
 use inferspec_fixture::{BundleError, FixtureSources};
+use inferspec_provenance::{RegistryError, reviewed_profile};
 use inferspec_schema::canonical_json;
-use inferspec_schema::{BlobDigest, ExecutionProvenance, ExecutionProvenanceError, ModelSpec};
+use inferspec_schema::{
+    ExecutionProvenance, ExecutionProvenanceError, GeneratorKind, ModelSpec, ReviewedProfileId,
+};
 use safetensors::Dtype;
 use safetensors::tensor::TensorView;
 use thiserror::Error;
@@ -41,6 +44,12 @@ pub enum MaterializeError {
     /// honest document is a bug to fix, never a reason to fabricate values.
     #[error("provenance document is not valid strict v0: {0}")]
     Provenance(#[from] ExecutionProvenanceError),
+    /// The source-controlled reviewed profile could not supply the generator identity.
+    #[error("reviewed profile lookup failed: {0}")]
+    ReviewedProfile(#[from] RegistryError),
+    /// The reviewed profile does not name this generator family and version.
+    #[error("reviewed profile generator identity does not match this generator family/version")]
+    ReviewedGeneratorMismatch,
     /// Safetensors serialization of the model artifact failed.
     #[error("safetensors serialization failed: {0}")]
     Safetensors(String),
@@ -92,7 +101,7 @@ pub fn materialize(
     fs::write(&weights_path, fixture.weights())?;
 
     let scenario_canonical = canonical_json::to_vec(fixture.scenario())?;
-    let provenance = provenance_document(fixture)?;
+    let provenance = provenance_document()?;
     let sources = FixtureSources::new_with_execution_provenance(
         &model_path,
         &config_path,
@@ -193,9 +202,14 @@ fn expected_weight_bytes(model: &ModelSpec) -> Result<usize, MaterializeError> {
 /// Only generation facts are established here.  Every required pin this
 /// generation-only campaign cannot establish is `unavailable/not_audited`;
 /// nothing is fabricated to satisfy validation.
-fn provenance_document(
-    fixture: &GeneratedFixture,
-) -> Result<ExecutionProvenance, MaterializeError> {
+fn provenance_document() -> Result<ExecutionProvenance, MaterializeError> {
+    let reviewed_profile_id = ReviewedProfileId::parse("reference.scalar.v0")?;
+    let generation = reviewed_profile(&reviewed_profile_id)?.generation_identity();
+    if generation.kind != GeneratorKind::SeededChoiceSequence
+        || generation.version != crate::GENERATOR_VERSION
+    {
+        return Err(MaterializeError::ReviewedGeneratorMismatch);
+    }
     let unavailable = || {
         serde_json::json!({
             "state": "unavailable",
@@ -205,12 +219,8 @@ fn provenance_document(
     let value = serde_json::json!({
         "schema": "inferspec.execution-provenance",
         "version": 0,
-        "generation": {
-            "kind": "seeded_choice_sequence",
-            "version": crate::GENERATOR_VERSION,
-            "identity": generation_identity(fixture.seed(), fixture.choice_count()),
-        },
-        "reviewed_profile": "reference.scalar.v0",
+        "generation": generation,
+        "reviewed_profile": reviewed_profile_id,
         "required": {
             "batch_ubatch": unavailable(),
             "threads_affinity": unavailable(),
@@ -231,28 +241,22 @@ fn provenance_document(
     Ok(ExecutionProvenance::from_canonical_json(&bytes)?)
 }
 
-/// Computes the generator identity digest bound to the seed and choice count.
-///
-/// This binds only what generation established: the pinned RNG algorithm, the
-/// generator version, the exact seed, and how many choices were consumed.
-fn generation_identity(seed: u64, choice_count: usize) -> BlobDigest {
-    let mut input = Vec::with_capacity(64);
-    input.extend_from_slice(b"inferspec.generator.identity.v0\0");
-    input.extend_from_slice(&seed.to_le_bytes());
-    input.extend_from_slice(
-        &u64::try_from(choice_count)
-            .unwrap_or(u64::MAX)
-            .to_le_bytes(),
-    );
-    input.extend_from_slice(crate::RNG_ALGORITHM.as_bytes());
-    input.extend_from_slice(&crate::GENERATOR_VERSION.to_le_bytes());
-    BlobDigest::digest(&input)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Generator;
+
+    #[test]
+    fn generated_provenance_uses_the_reviewed_family_identity_not_seed_identity() {
+        let first = provenance_document().unwrap();
+        let second = provenance_document().unwrap();
+        let profile_id = ReviewedProfileId::parse("reference.scalar.v0").unwrap();
+        let expected = reviewed_profile(&profile_id).unwrap().generation_identity();
+
+        assert_eq!(first.generation(), &expected);
+        assert_eq!(second.generation(), &expected);
+        assert_eq!(first.generation(), second.generation());
+    }
 
     #[test]
     fn malformed_weight_length_reports_model_as_expected_and_fixture_as_actual() {

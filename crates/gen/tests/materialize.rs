@@ -44,10 +44,10 @@ fn materialization_is_reopenable_faithful_and_deterministic() {
     let different_seed_fixture = Generator::new().generate(18);
     let different_seed_sources = materialize(&different_seed_fixture, &different_seed_staging)
         .expect("different-seed materialization");
-    assert_ne!(
+    assert_eq!(
         first_sources.provenance_canonical_json(),
         different_seed_sources.provenance_canonical_json(),
-        "generation provenance must bind the originating seed"
+        "execution provenance must bind the reviewed generator family, not one seed"
     );
 
     let config = fs::read(first_staging.join("config.json")).expect("config");

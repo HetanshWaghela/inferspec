@@ -36,7 +36,7 @@ pub enum ReferenceError {
 /// A typed failure while validating an opt-in mathematical reference fault.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ReferenceFaultError {
-    /// The requested decoder layer does not exist in the bound model.
+    /// The requested decoder layer does not exist for a `RoPE` fault.
     #[error("RoPE fault layer {layer} is outside model layer count {layer_count}")]
     LayerOutOfBounds {
         /// Requested zero-based decoder layer.
@@ -70,6 +70,46 @@ pub enum ReferenceFaultError {
         /// Maximum number of positions supported by the bound model.
         context_length: u32,
     },
+    /// The requested decoder layer does not exist for a weight-transposition fault.
+    #[error("weight-transposition fault layer {layer} is outside model layer count {layer_count}")]
+    WeightLayerOutOfBounds {
+        /// Requested zero-based decoder layer.
+        layer: u32,
+        /// Number of decoder layers in the bound model.
+        layer_count: u32,
+    },
+    /// The requested position is not actually evaluated for a weight-transposition fault.
+    #[error(
+        "weight-transposition fault position {position} is not among {evaluated_positions} evaluated positions"
+    )]
+    WeightPositionNotEvaluated {
+        /// Requested zero-based execution position.
+        position: u32,
+        /// Number of positions the scenario actually evaluates.
+        evaluated_positions: u32,
+    },
+    /// The target query projection does not have two dimensions.
+    #[error("weight-transposition q_proj at layer {layer} must be rank-2, got rank {rank}")]
+    WeightProjectionRank {
+        /// Target zero-based decoder layer.
+        layer: u32,
+        /// Number of dimensions in the target projection.
+        rank: u32,
+    },
+    /// The target query projection is not square and therefore has no row-major transpose
+    /// under the v0 fault definition.
+    #[error("weight-transposition q_proj at layer {layer} must be square, got {rows}x{columns}")]
+    WeightProjectionNotSquare {
+        /// Target zero-based decoder layer.
+        layer: u32,
+        /// Number of rows in the target projection.
+        rows: u32,
+        /// Number of columns in the target projection.
+        columns: u32,
+    },
+    /// Computing the evaluated-position count overflowed before a fault was applied.
+    #[error("fault evaluated-position arithmetic overflowed")]
+    EvaluatedPositionsArithmeticOverflow,
 }
 
 /// One opt-in, execution-level `RoPE` position perturbation.
@@ -118,6 +158,8 @@ impl RopePositionFault {
 pub enum ReferenceFaultPlan {
     /// Pass an offset position to both query and key `RoPE` at one execution point.
     RopePosition(RopePositionFault),
+    /// Evaluate one canonical query projection as its row-major transpose at one execution point.
+    WeightTransposition(WeightTranspositionFault),
 }
 
 impl ReferenceFaultPlan {
@@ -131,6 +173,81 @@ impl ReferenceFaultPlan {
 impl From<RopePositionFault> for ReferenceFaultPlan {
     fn from(fault: RopePositionFault) -> Self {
         Self::rope_position(fault)
+    }
+}
+
+impl From<inferspec_schema::RopePositionFault> for RopePositionFault {
+    fn from(fault: inferspec_schema::RopePositionFault) -> Self {
+        Self::new(fault.layer(), fault.position(), fault.offset())
+    }
+}
+
+/// One opt-in, execution-level query-weight transposition.
+///
+/// At the selected `(layer, position)`, the scalar reference evaluates the canonical square
+/// query projection as its true row-major transpose. This changes only the query projection;
+/// key/value weights, `RoPE` position, cache coordinates, and every other query projection stay
+/// clean. The earliest possible affected observation is the original-coordinate
+/// `block[layer].q_post_rope`. This is mathematical ground truth only: an asymmetric matrix can
+/// still be observationally equivalent for an input in the transpose-difference nullspace, and
+/// a symmetric matrix is fully equivalent. It does not establish Gate A item 5 or 6, candidate
+/// visibility, or localization evidence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WeightTranspositionFault {
+    layer: u32,
+    position: u32,
+}
+
+impl WeightTranspositionFault {
+    /// Creates a fault targeting one zero-based decoder layer and evaluated position.
+    #[must_use]
+    pub const fn new(layer: u32, position: u32) -> Self {
+        Self { layer, position }
+    }
+
+    /// Returns the zero-based decoder layer.
+    #[must_use]
+    pub const fn layer(self) -> u32 {
+        self.layer
+    }
+
+    /// Returns the zero-based evaluated position.
+    #[must_use]
+    pub const fn position(self) -> u32 {
+        self.position
+    }
+}
+
+impl ReferenceFaultPlan {
+    /// Wraps a [`WeightTranspositionFault`] as a reference fault plan.
+    #[must_use]
+    pub const fn weight_transposition(fault: WeightTranspositionFault) -> Self {
+        Self::WeightTransposition(fault)
+    }
+}
+
+impl From<WeightTranspositionFault> for ReferenceFaultPlan {
+    fn from(fault: WeightTranspositionFault) -> Self {
+        Self::weight_transposition(fault)
+    }
+}
+
+impl From<inferspec_schema::WeightTranspositionFault> for WeightTranspositionFault {
+    fn from(fault: inferspec_schema::WeightTranspositionFault) -> Self {
+        Self::new(fault.layer(), fault.position())
+    }
+}
+
+impl From<inferspec_schema::SemanticFault> for ReferenceFaultPlan {
+    fn from(fault: inferspec_schema::SemanticFault) -> Self {
+        match fault {
+            inferspec_schema::SemanticFault::RopePosition(fault) => {
+                Self::rope_position(fault.into())
+            }
+            inferspec_schema::SemanticFault::WeightTransposition(fault) => {
+                Self::weight_transposition(fault.into())
+            }
+        }
     }
 }
 
@@ -414,6 +531,18 @@ struct ValidatedRopePositionFault {
     shifted_position: u32,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct ValidatedWeightTranspositionFault {
+    layer: u32,
+    position: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum ValidatedFault {
+    RopePosition(ValidatedRopePositionFault),
+    WeightTransposition(ValidatedWeightTranspositionFault),
+}
+
 /// Bound scalar reference model.
 #[derive(Debug, Clone)]
 pub struct ReferenceModel {
@@ -481,12 +610,14 @@ impl ReferenceModel {
         self.evaluate_internal(scenario, None)
     }
 
-    /// Evaluates with one opt-in mathematical `RoPE` position fault.
+    /// Evaluates with one opt-in mathematical reference fault.
     ///
-    /// The fault passes the checked offset position to both query and key `RoPE` at exactly the
-    /// selected `(layer, position)`. All other scalar operations and observation coordinates are
-    /// unchanged. The result is mathematical ground truth only; it is not candidate
-    /// detection/localization evidence and does not establish Gate A item 5 or 6.
+    /// A [`RopePositionFault`] passes the checked offset position to both query and key `RoPE` at
+    /// exactly the selected `(layer, position)`. A [`WeightTranspositionFault`] evaluates only
+    /// the selected query projection as its true row-major transpose; all other operations and
+    /// observation coordinates remain unchanged. The result is mathematical ground truth only;
+    /// it is not candidate detection/localization evidence and does not establish Gate A item 5
+    /// or 6.
     ///
     /// # Errors
     ///
@@ -561,45 +692,101 @@ impl ReferenceModel {
         &self,
         scenario: &ScenarioSpec,
         plan: &ReferenceFaultPlan,
-    ) -> Result<ValidatedRopePositionFault, ReferenceError> {
-        let ReferenceFaultPlan::RopePosition(fault) = *plan;
-        if fault.layer >= self.model.layer_count() {
-            return Err(ReferenceFaultError::LayerOutOfBounds {
-                layer: fault.layer,
-                layer_count: self.model.layer_count(),
-            }
-            .into());
-        }
+    ) -> Result<ValidatedFault, ReferenceError> {
+        match *plan {
+            ReferenceFaultPlan::RopePosition(fault) => {
+                if fault.layer >= self.model.layer_count() {
+                    return Err(ReferenceFaultError::LayerOutOfBounds {
+                        layer: fault.layer,
+                        layer_count: self.model.layer_count(),
+                    }
+                    .into());
+                }
 
-        let evaluated_positions = evaluated_positions(scenario)?;
-        if fault.position >= evaluated_positions {
-            return Err(ReferenceFaultError::PositionNotEvaluated {
-                position: fault.position,
-                evaluated_positions,
-            }
-            .into());
-        }
-        if fault.offset == 0 {
-            return Err(ReferenceFaultError::ZeroOffset.into());
-        }
+                let evaluated_positions = evaluated_positions(scenario)?;
+                if fault.position >= evaluated_positions {
+                    return Err(ReferenceFaultError::PositionNotEvaluated {
+                        position: fault.position,
+                        evaluated_positions,
+                    }
+                    .into());
+                }
+                if fault.offset == 0 {
+                    return Err(ReferenceFaultError::ZeroOffset.into());
+                }
 
-        let shifted_position = i64::from(fault.position)
-            .checked_add(fault.offset)
-            .ok_or(ReferenceFaultError::PositionArithmeticOverflow)?;
-        if shifted_position < 0 || shifted_position >= i64::from(self.model.context_length()) {
-            return Err(ReferenceFaultError::ContextOutOfBounds {
-                shifted_position,
-                context_length: self.model.context_length(),
+                let shifted_position = i64::from(fault.position)
+                    .checked_add(fault.offset)
+                    .ok_or(ReferenceFaultError::PositionArithmeticOverflow)?;
+                if shifted_position < 0
+                    || shifted_position >= i64::from(self.model.context_length())
+                {
+                    return Err(ReferenceFaultError::ContextOutOfBounds {
+                        shifted_position,
+                        context_length: self.model.context_length(),
+                    }
+                    .into());
+                }
+                let shifted_position = u32::try_from(shifted_position)
+                    .map_err(|_| ReferenceFaultError::PositionArithmeticOverflow)?;
+                Ok(ValidatedFault::RopePosition(ValidatedRopePositionFault {
+                    layer: fault.layer,
+                    position: fault.position,
+                    shifted_position,
+                }))
             }
-            .into());
+            ReferenceFaultPlan::WeightTransposition(fault) => {
+                if fault.layer >= self.model.layer_count() {
+                    return Err(ReferenceFaultError::WeightLayerOutOfBounds {
+                        layer: fault.layer,
+                        layer_count: self.model.layer_count(),
+                    }
+                    .into());
+                }
+
+                let evaluated_positions = evaluated_positions(scenario)?;
+                if fault.position >= evaluated_positions {
+                    return Err(ReferenceFaultError::WeightPositionNotEvaluated {
+                        position: fault.position,
+                        evaluated_positions,
+                    }
+                    .into());
+                }
+
+                let tensor = self.weights.tensor(&format!(
+                    "model.layers.{}.self_attn.q_proj.weight",
+                    fault.layer
+                ))?;
+                let rank = u32::try_from(tensor.shape.len()).map_err(|_| {
+                    ReferenceFaultError::WeightProjectionRank {
+                        layer: fault.layer,
+                        rank: u32::MAX,
+                    }
+                })?;
+                let [rows, columns] = tensor.shape.as_slice() else {
+                    return Err(ReferenceFaultError::WeightProjectionRank {
+                        layer: fault.layer,
+                        rank,
+                    }
+                    .into());
+                };
+                if rows != columns {
+                    return Err(ReferenceFaultError::WeightProjectionNotSquare {
+                        layer: fault.layer,
+                        rows: *rows,
+                        columns: *columns,
+                    }
+                    .into());
+                }
+
+                Ok(ValidatedFault::WeightTransposition(
+                    ValidatedWeightTranspositionFault {
+                        layer: fault.layer,
+                        position: fault.position,
+                    },
+                ))
+            }
         }
-        let shifted_position = u32::try_from(shifted_position)
-            .map_err(|_| ReferenceFaultError::PositionArithmeticOverflow)?;
-        Ok(ValidatedRopePositionFault {
-            layer: fault.layer,
-            position: fault.position,
-            shifted_position,
-        })
     }
 
     /// Alias for [`Self::evaluate`] used by subprocess-facing callers.
@@ -621,7 +808,7 @@ impl ReferenceModel {
         position: u32,
         caches: &mut [LayerCache],
         observations: &mut Vec<Observation>,
-        fault: Option<ValidatedRopePositionFault>,
+        fault: Option<ValidatedFault>,
     ) -> Result<Vec<f64>, ReferenceError> {
         let hidden = self.model.hidden_size() as usize;
         let embedding = self.weights.tensor("model.embed_tokens.weight")?;
@@ -653,11 +840,18 @@ impl ReferenceModel {
                 &attention_norm,
             )?;
 
-            let query = matvec(
-                self.weights
-                    .tensor(&format!("{prefix}.self_attn.q_proj.weight"))?,
-                &attention_norm,
-            )?;
+            let query_projection = self
+                .weights
+                .tensor(&format!("{prefix}.self_attn.q_proj.weight"))?;
+            let query = match fault {
+                Some(ValidatedFault::WeightTransposition(fault))
+                    if u32::try_from(layer).is_ok_and(|layer| layer == fault.layer)
+                        && fault.position == position =>
+                {
+                    matvec_transposed(query_projection, &attention_norm)?
+                }
+                _ => matvec(query_projection, &attention_norm)?,
+            };
             let key = matvec(
                 self.weights
                     .tensor(&format!("{prefix}.self_attn.k_proj.weight"))?,
@@ -668,12 +862,15 @@ impl ReferenceModel {
                     .tensor(&format!("{prefix}.self_attn.v_proj.weight"))?,
                 &attention_norm,
             )?;
-            let rope_position = fault
-                .filter(|fault| {
-                    u32::try_from(layer).is_ok_and(|layer| layer == fault.layer)
-                        && fault.position == position
-                })
-                .map_or(position, |fault| fault.shifted_position);
+            let rope_position = match fault {
+                Some(ValidatedFault::RopePosition(fault))
+                    if u32::try_from(layer).is_ok_and(|layer| layer == fault.layer)
+                        && fault.position == position =>
+                {
+                    fault.shifted_position
+                }
+                _ => position,
+            };
             let query = rotate_heads(
                 &query,
                 self.model.query_head_count(),
@@ -875,17 +1072,17 @@ impl ReferenceModel {
 
 fn evaluated_positions(scenario: &ScenarioSpec) -> Result<u32, ReferenceFaultError> {
     let prompt_positions = u32::try_from(scenario.tokens().len())
-        .map_err(|_| ReferenceFaultError::PositionArithmeticOverflow)?;
+        .map_err(|_| ReferenceFaultError::EvaluatedPositionsArithmeticOverflow)?;
     let continuation_positions = match scenario.max_new_tokens() {
         Some(steps) => steps
             .get()
             .checked_sub(1)
-            .ok_or(ReferenceFaultError::PositionArithmeticOverflow)?,
+            .ok_or(ReferenceFaultError::EvaluatedPositionsArithmeticOverflow)?,
         None => 0,
     };
     prompt_positions
         .checked_add(continuation_positions)
-        .ok_or(ReferenceFaultError::PositionArithmeticOverflow)
+        .ok_or(ReferenceFaultError::EvaluatedPositionsArithmeticOverflow)
 }
 
 fn checked_elements(shape: &[u32]) -> Result<usize, ReferenceError> {
@@ -922,6 +1119,29 @@ fn matvec(tensor: &SourceTensor, input: &[f64]) -> Result<Vec<f64>, ReferenceErr
         *output_value = sum;
     }
     ensure_finite(&output, "matrix product")?;
+    Ok(output)
+}
+
+fn matvec_transposed(tensor: &SourceTensor, input: &[f64]) -> Result<Vec<f64>, ReferenceError> {
+    if tensor.shape.len() != 2
+        || tensor.shape[0] != tensor.shape[1]
+        || tensor.shape[1] as usize != input.len()
+    {
+        return Err(ReferenceError::InvalidEvaluation(
+            "invalid transposed matvec shape".into(),
+        ));
+    }
+    let width = input.len();
+    let mut output = vec![0.0; width];
+    for (row, output_value) in output.iter_mut().enumerate() {
+        let mut sum = 0.0;
+        for (column, &input_value) in input.iter().enumerate() {
+            let product = tensor.values[column * width + row] * input_value;
+            sum += product;
+        }
+        *output_value = sum;
+    }
+    ensure_finite(&output, "transposed matrix product")?;
     Ok(output)
 }
 
@@ -1174,9 +1394,12 @@ pub mod golden_operators {
 
 #[cfg(test)]
 mod tests {
-    use inferspec_schema::DenseLlamaGqaV0Input;
+    use inferspec_schema::{DenseLlamaGqaV0Input, ScenarioSpec};
 
-    use super::{LayerCache, ModelSpec, digest_state};
+    use super::{
+        LayerCache, ModelSpec, ReferenceError, ReferenceFaultError, ReferenceFaultPlan,
+        ReferenceModel, SourceWeights, WeightTranspositionFault, digest_state,
+    };
 
     #[test]
     fn state_digest_pins_layer_position_head_component_kv_order_and_signed_zero() {
@@ -1208,5 +1431,59 @@ mod tests {
             digest_state(&model, 2, &[cache]).unwrap(),
             "d0a710f8f184412cbe2d1bd27cb584402e8c947e92df623815e08f513ee17672"
         );
+    }
+
+    #[test]
+    fn weight_transposition_defensive_shape_validation_is_typed() {
+        let model = ModelSpec::dense_llama_gqa_v0(DenseLlamaGqaV0Input {
+            vocab_size: 2,
+            context_length: 2,
+            layer_count: 1,
+            hidden_size: 4,
+            query_head_count: 2,
+            kv_head_count: 1,
+            intermediate_size: 4,
+            rms_norm_epsilon: 1.0,
+            rope_theta: 2.0,
+            tied_embeddings: true,
+        })
+        .unwrap();
+        let bytes = vec![0_u8; usize::try_from(model.parameter_count()).unwrap() * 4];
+        for malformed_shape in [vec![4, 3], vec![16]] {
+            let mut weights = SourceWeights::from_bytes(&model, &bytes).unwrap();
+            weights
+                .tensors
+                .get_mut("model.layers.0.self_attn.q_proj.weight")
+                .unwrap()
+                .shape = malformed_shape.clone();
+            let reference = ReferenceModel {
+                model: model.clone(),
+                weights,
+            };
+            let scenario = ScenarioSpec::prefill(vec![0]).unwrap();
+            let error = reference
+                .evaluate_with_fault(
+                    &scenario,
+                    &ReferenceFaultPlan::from(WeightTranspositionFault::new(0, 0)),
+                )
+                .unwrap_err();
+            match malformed_shape.as_slice() {
+                [rows, columns] => assert!(matches!(
+                    error,
+                    ReferenceError::InvalidFault(ReferenceFaultError::WeightProjectionNotSquare {
+                        layer: 0,
+                        rows: actual_rows,
+                        columns: actual_columns,
+                    }) if actual_rows == *rows && actual_columns == *columns
+                )),
+                _ => assert!(matches!(
+                    error,
+                    ReferenceError::InvalidFault(ReferenceFaultError::WeightProjectionRank {
+                        layer: 0,
+                        rank: 1,
+                    })
+                )),
+            }
+        }
     }
 }

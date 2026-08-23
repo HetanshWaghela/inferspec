@@ -2,6 +2,7 @@
 
 pub mod canonical_json;
 pub mod execution_provenance;
+pub mod fault_ground_truth;
 mod identity;
 mod model;
 mod spec_version;
@@ -16,6 +17,12 @@ pub use execution_provenance::{
     QuantizationPolicy, RequiredPin, RequiredPinKey, ReviewedProfileId, RuntimeCapability,
     RuntimeDispatchRequirement, RustIsaPolicy, RustIsaRequirement, SamplingRequirement, TiePolicy,
     ToolFamily, ToolIdentity, UnavailableReason,
+};
+pub use fault_ground_truth::{
+    CHOICE_SEQUENCE_DIGEST_DOMAIN, ClassificationReason, CleanControl, EarliestObservable,
+    EarliestObservableKind, GroundTruthError, GroundTruthSpec, InstanceClassification, RngIdentity,
+    RopePositionFault, SemanticFault, SemanticFaultKind, VisibilityExpectation,
+    VisibilityExpectations, WeightTranspositionFault, choice_sequence_digest,
 };
 pub use identity::{BlobDigest, FixtureId, IdParseError, ProfileId, RunId};
 pub use model::{

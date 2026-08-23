@@ -279,6 +279,15 @@ impl ReviewedExecutionProfile {
         &self.id
     }
 
+    /// Returns the source-controlled generator identity required by this profile.
+    ///
+    /// This value is one input to admission, not execution authority or proof
+    /// that a local generator implementation matches the reviewed identity.
+    #[must_use]
+    pub fn generation_identity(&self) -> GenerationIdentity {
+        self.expected_generator()
+    }
+
     /// Returns the present fail-closed availability of this profile.
     ///
     /// The scan covers every required fact in canonical order: the first

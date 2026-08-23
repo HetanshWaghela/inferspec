@@ -76,6 +76,10 @@ impl ChoiceSequence {
         &self.choices
     }
 
+    fn into_choices(self) -> Vec<u64> {
+        self.choices
+    }
+
     /// Draws one fixed-width `u64` from the pinned RNG and records it.
     fn draw(&mut self) -> u64 {
         let value = self.rng.next_u64();
@@ -145,7 +149,7 @@ pub struct GeneratedFixture {
     weights: Vec<u8>,
     fault: Option<FaultKind>,
     fault_tensor_index: Option<u64>,
-    choice_count: usize,
+    choice_sequence: Vec<u64>,
 }
 
 impl GeneratedFixture {
@@ -188,7 +192,16 @@ impl GeneratedFixture {
     /// Returns the number of choices consumed during generation.
     #[must_use]
     pub const fn choice_count(&self) -> usize {
-        self.choice_count
+        self.choice_sequence.len()
+    }
+
+    /// Returns the exact ordered fixed-width choices consumed during generation.
+    ///
+    /// This sequence is descriptive replay/reduction input. Its values do not
+    /// establish a fault verdict or candidate-runtime behavior.
+    #[must_use]
+    pub fn choice_sequence(&self) -> &[u64] {
+        &self.choice_sequence
     }
 
     /// Returns the validated model-scenario binding.
@@ -269,7 +282,7 @@ impl Generator {
         let model = self.generate_model(&mut choices);
         let scenario = self.generate_scenario(&mut choices, &model);
         let weights = Self::generate_weights(&model, &mut choices);
-        let choice_count = choices.choices().len();
+        let choice_sequence = choices.into_choices();
         GeneratedFixture {
             seed,
             model,
@@ -277,7 +290,7 @@ impl Generator {
             weights,
             fault: None,
             fault_tensor_index: None,
-            choice_count,
+            choice_sequence,
         }
     }
 
@@ -301,7 +314,7 @@ impl Generator {
         let fault_tensor_index = Self::select_fault_tensor(&mut choices, &model);
         apply_provisional_weight_perturbation(&model, &mut values, fault, fault_tensor_index);
         let weights = Self::serialize_weights(&values);
-        let choice_count = choices.choices().len();
+        let choice_sequence = choices.into_choices();
         GeneratedFixture {
             seed,
             model,
@@ -309,7 +322,7 @@ impl Generator {
             weights,
             fault: Some(fault),
             fault_tensor_index: Some(fault_tensor_index),
-            choice_count,
+            choice_sequence,
         }
     }
 
@@ -610,7 +623,7 @@ mod tests {
         assert_eq!(a.model(), b.model());
         assert_eq!(a.scenario(), b.scenario());
         assert_eq!(a.weights(), b.weights());
-        assert_eq!(a.choice_count(), b.choice_count);
+        assert_eq!(a.choice_sequence(), b.choice_sequence());
     }
 
     #[test]
@@ -661,6 +674,11 @@ mod tests {
                 assert_eq!(faulted.fault(), Some(fault));
                 assert_eq!(faulted.fault_tensor_index(), Some(expected_target));
                 assert_eq!(faulted.choice_count(), expected_choice_count);
+                assert_eq!(
+                    clean.choice_sequence(),
+                    &faulted.choice_sequence()[..faulted.choice_count() - 1],
+                    "seed {seed} label {fault:?} changed the base choice sequence"
+                );
 
                 let target = tensor_byte_range(clean.model(), expected_target);
                 assert_eq!(
@@ -719,7 +737,7 @@ mod tests {
         assert!(fixture.choice_count() > 0);
         // Regenerating from the same seed must produce the same choices.
         let again = generator.generate(123);
-        assert_eq!(fixture.choice_count(), again.choice_count());
+        assert_eq!(fixture.choice_sequence(), again.choice_sequence());
     }
 
     #[test]

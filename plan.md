@@ -1,13 +1,14 @@
 # InferSpec execution plan — Gate A completion
 
-- **Status:** Revision 13 accepted for execution. The execution-surface course correction is
+- **Status:** Revision 14 accepted for execution. The execution-surface course correction is
   active, WI-1/WI-2, W2.1, and R1 are complete, and Gate A item 1 is satisfied by a single
-  predeclared 1,000/1,000 structural-validity campaign. W2.2 has one accepted mathematical
-  `RoPE` ground-truth operator but remains open. Items 3 and 7 retain their focused evidence.
+  predeclared 1,000/1,000 structural-validity campaign. W2.2 has a separate canonical
+  ground-truth artifact for accepted mathematical `RoPE` and Q-weight-transposition operators but
+  remains open. Items 3 and 7 retain their focused evidence.
   Items 2, 4, 5, 6, 8, and 9 remain open. This status authorizes no product claim or trusted replay.
 - **Approval date:** 2026-08-24
 - **Evidence snapshot:** 2026-08-24
-- **Revision:** 13 — latest execution plan. See §10.
+- **Revision:** 14 — latest execution plan. See §10.
 - **Owner:** InferSpec architect
 - **Governing source:** [`inferspec_final_flexible_plan.md`](inferspec_final_flexible_plan.md).
   That document remains normative. If this plan conflicts with it, the governing plan wins.
@@ -23,6 +24,7 @@
   [`decisions/gate-a-item-1-evidence.md`](decisions/gate-a-item-1-evidence.md),
   [`decisions/prior-art-numerics-tooling.md`](decisions/prior-art-numerics-tooling.md),
   [`decisions/w2-fault-ground-truth.md`](decisions/w2-fault-ground-truth.md),
+  [`decisions/w2-generation-ground-truth-binding.md`](decisions/w2-generation-ground-truth-binding.md),
   and
   [`decisions/f10-scientific-controls.md`](decisions/f10-scientific-controls.md).
 - **Corrected remaining scope:** complete Gate A items **2, 4, 5, 6, 8, and 9**. Preserve items
@@ -411,9 +413,11 @@ token change or act as an undeclared threshold.
 
 #### W2.2 — fault and ground-truth schema (S-M)
 
-**Status:** IN PROGRESS. Revision 13 accepts one opt-in mathematical reference-level `RoPE`
-position fault and its earliest-observable ground truth. Canonical identities, the other four
-semantic operators, controls, visibility expectations, and campaign binding remain open.
+**Status:** IN PROGRESS. Revision 14 accepts a separate canonical artifact for opt-in mathematical
+reference-level `RoPE` position and Q-weight-transposition faults, their clean control, generation
+binding, earliest possible observation, visibility boundary, and explicit exclusions. The other
+three semantic operators plus campaign/corpus binding remain open. Attention masking is blocked on
+a reviewed exact masked-score representation under the finite-observation ABI.
 
 Define canonical identities for:
 
@@ -754,6 +758,19 @@ digest, or unavailable required field is not trusted admission.
 ---
 
 ## 10. Revision history
+
+**Revision 14 (2026-08-24)** — corrects the WI-1 materializer's generator identity: immutable
+execution provenance now uses the source-controlled reviewed-profile family identity, while full
+seed and exact ordered choices move to the separate `inferspec.fault-ground-truth` artifact. The
+generator retains those choices for replay/reduction, and the artifact uses full-range decimal
+strings, a closed `ChaCha8Rng` 0.9.0 identity, same-fixture clean control, earliest possible
+observation, observation-surface availability, and explicit eligible/equivalent/non-triggered
+classification. W2.2 now has two mathematical operators, `RoPE` position offset and true Q-matrix
+transposition. Attention masking is deliberately deferred because exact eligibility suppression
+conflicts with the current finite-only score-observation ABI. The historical item-1 evidence stays
+pinned to `8522f68`; future corrected bundles necessarily have different content identities. No
+admission rule, candidate visibility, campaign verdict, comparison policy, or Gate A item 5/6
+status changes.
 
 **Revision 13 (2026-08-24)** — completes R1's primary-source prior-art record and W2.1's
 policy-inert SQNR, margin, and top-k localization metrics. R1 also supersedes Revision 4's current

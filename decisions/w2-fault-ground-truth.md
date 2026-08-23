@@ -1,9 +1,10 @@
-# W2 fault pairing and first semantic ground truth
+# W2 fault pairing and semantic reference ground truth
 
 - **Status:** ACCEPTED and implemented for the bounded scope below
 - **Date:** 2026-08-24
 - **Authority:** delegated autonomous engineering authority for this session
-- **Scope:** generator pairing honesty and one mathematical reference-level `RoPE` position fault
+- **Scope:** generator pairing honesty plus mathematical reference-level `RoPE` position and Q
+  weight-transposition faults
 - **Gate effect:** none; Gate A items 5 and 6 remain open
 
 ## 1. Finding
@@ -61,24 +62,36 @@ classified as equivalent/non-triggered; the injection boundary alone does not ma
 detection denominator. Tests also establish bit-deterministic faulted replay, typed invalid-plan
 failures, decode-position targeting, and unchanged clean-run behavior.
 
-## 4. Deliberate limits
+## 4. Accepted semantic weight-transposition fault
 
-This is mathematical reference ground truth only. It is not:
+The second accepted semantic operator evaluates the selected square canonical Q projection as its
+true row-major transpose, without mutating source weights. Its earliest possible affected boundary
+is also `block[layer].q_post_rope`; symmetric weights or a transpose-difference nullspace are
+explicit equivalent controls. Exact identity/location/control/visibility and exclusion semantics
+for both implemented operators are defined separately in
+`w2-generation-ground-truth-binding.md`.
 
-- a canonical W2.2 schema or campaign identity;
+## 5. Deliberate limits
+
+These are mathematical reference ground truths only. They are not:
+
+- a campaign or corpus identity;
 - a candidate-runtime injection mechanism;
 - stock/instrumented visibility evidence;
 - a detection or localization campaign;
 - a comparison-policy decision; or
 - Gate A item-5 or item-6 evidence.
 
-Attention-mask, weight-transposition, KV-position-advance, and tensor-omission semantic faults
-remain unimplemented. W2.2 also still owes canonical fault/location/control identities, explicit
-equivalent or non-triggered classifications, visibility expectations, and campaign/corpus binding.
+Attention-mask, KV-position-advance, and tensor-omission semantic faults remain unimplemented.
+Attention masking is specifically blocked on a reviewed representation for mathematically masked
+scores under the finite-observation ABI. W2.2 still owes the remaining semantic operators and
+campaign/corpus binding.
 
-## 5. Revisit trigger
+## 6. Revisit trigger
 
-Before any fault enters a candidate campaign, move its identity and ground-truth contract into the
-canonical schema, define an injection boundary with the exact named semantics, and predeclare the
-clean control plus earliest expected observation. Provisional generator labels may then be replaced
-or migrated; they must never be silently reinterpreted as completed semantic operators.
+Before either implemented fault enters a candidate campaign, cross-check its canonical artifact
+against verified fixture provenance and a reproduced mathematical reference classification. Before
+any remaining fault enters the schema, define an injection boundary with the exact named semantics
+and predeclare the clean control plus earliest possible observation. Provisional generator labels
+may then be replaced or migrated; they must never be silently reinterpreted as completed semantic
+operators.
