@@ -10,10 +10,14 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+inferspec-fixture = { path = "../fixture", version = "=0.1.0" }
 inferspec-schema = { path = "../schema", version = "=0.1.0" }
 rand = "=0.9.5"
 rand_chacha = "=0.9.0"
+safetensors = { version = "=0.8.0", default-features = false, features = ["std"] }
+serde_json = "=1.0.150"
+thiserror = "=2.0.18"
 
 [dev-dependencies]
-inferspec-fixture = { path = "../fixture", version = "=0.1.0" }
+inferspec-reference = { path = "../reference", version = "=0.1.0" }
 tempfile = "=3.27.0"

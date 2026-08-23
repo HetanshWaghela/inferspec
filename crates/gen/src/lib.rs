@@ -18,8 +18,11 @@
 //! - No generated fixture, weight, or scenario is committed; the generator
 //!   produces values that callers persist outside Git by content identity.
 
+mod bundle;
+
 use std::num::NonZeroU32;
 
+pub use bundle::{MaterializeError, materialize};
 use inferspec_schema::{CaseSpec, DenseLlamaGqaV0Input, ModelSpec, ScenarioSpec, TensorSpec};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::{RngCore, SeedableRng};
@@ -133,6 +136,7 @@ impl FaultKind {
 /// A generated model with its source weights and optional fault.
 #[derive(Debug, Clone)]
 pub struct GeneratedFixture {
+    seed: u64,
     model: ModelSpec,
     scenario: ScenarioSpec,
     weights: Vec<u8>,
@@ -142,6 +146,12 @@ pub struct GeneratedFixture {
 }
 
 impl GeneratedFixture {
+    /// Returns the exact seed that produced this fixture.
+    #[must_use]
+    pub const fn seed(&self) -> u64 {
+        self.seed
+    }
+
     /// Returns the validated model specification.
     #[must_use]
     pub const fn model(&self) -> &ModelSpec {
@@ -258,6 +268,7 @@ impl Generator {
         let weights = Self::generate_weights(&model, &mut choices, None);
         let choice_count = choices.choices().len();
         GeneratedFixture {
+            seed,
             model,
             scenario,
             weights,
@@ -283,6 +294,7 @@ impl Generator {
             Self::generate_weights(&model, &mut choices, Some((fault, fault_tensor_index)));
         let choice_count = choices.choices().len();
         GeneratedFixture {
+            seed,
             model,
             scenario,
             weights,

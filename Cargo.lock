@@ -253,6 +253,13 @@ dependencies = [
 [[package]]
 name = "inferspec-cli"
 version = "0.1.0"
+dependencies = [
+ "inferspec-fixture",
+ "inferspec-gen",
+ "inferspec-schema",
+ "serde",
+ "tempfile",
+]
 
 [[package]]
 name = "inferspec-closure"
@@ -283,10 +290,14 @@ name = "inferspec-gen"
 version = "0.1.0"
 dependencies = [
  "inferspec-fixture",
+ "inferspec-reference",
  "inferspec-schema",
  "rand",
  "rand_chacha",
+ "safetensors",
+ "serde_json",
  "tempfile",
+ "thiserror",
 ]
 
 [[package]]

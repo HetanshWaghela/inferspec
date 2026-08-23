@@ -39,6 +39,21 @@ Generated fixtures, run artifacts, and engine outputs must not be committed unle
 explicitly promoted into the public test corpus. Never place credentials in adapter environments or
 fixture bundles.
 
+## Structural fixture campaigns
+
+The generation command constructs, validates, materializes, and content-addresses a bounded fixture
+campaign. The store must be a dedicated path outside this source workspace:
+
+```sh
+cargo run --locked --bin inferspec -- generate \
+  --count 1000 --seed 0 --store /absolute/path/outside/inferspec
+```
+
+`--count` is limited to 1,000. Successful stdout is one strict-canonical JSON document with no
+trailing newline; it records generation counts and a path-independent corpus identity. This is
+structural generation evidence only. It does not establish engine execution, replay, comparison,
+or conformance.
+
 ## W1.1a Rust ISA evidence
 
 The source-controlled launcher below is the only W1.1a build evidence path. It rejects ambient
