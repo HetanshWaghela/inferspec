@@ -1,12 +1,12 @@
 # InferSpec execution plan — Gate A completion
 
-- **Status:** Revision 11 accepted for execution. W1.0 through the W1.1b auditable-proofs
-  successors are complete: both real profiles flip as complete sets, with trusted admission
-  still fail-closed pending shared-cache component identity and W1.2 launch binding. Every
-  later workstream remains gated by §3 and §5. It authorizes no product claim or trusted replay.
-- **Approval date:** 2026-08-22
-- **Evidence snapshot:** 2026-08-22
-- **Revision:** 11 — latest execution plan. See §10.
+- **Status:** Revision 12 accepted for execution. The execution-surface course correction is
+  active, WI-1 and WI-2 are complete, and Gate A item 1 is satisfied by a single predeclared
+  1,000/1,000 structural-validity campaign. Items 3 and 7 retain their focused evidence. Items
+  2, 4, 5, 6, 8, and 9 remain open. This status authorizes no product claim or trusted replay.
+- **Approval date:** 2026-08-24
+- **Evidence snapshot:** 2026-08-24
+- **Revision:** 12 — latest execution plan. See §10.
 - **Owner:** InferSpec architect
 - **Governing source:** [`inferspec_final_flexible_plan.md`](inferspec_final_flexible_plan.md).
   That document remains normative. If this plan conflicts with it, the governing plan wins.
@@ -18,15 +18,17 @@
   [`decisions/f08-trusted-replay-scope.md`](decisions/f08-trusted-replay-scope.md),
   [`decisions/candle-stock-spike-aarch64-fp16-amendment.md`](decisions/candle-stock-spike-aarch64-fp16-amendment.md),
   [`decisions/w1-1b-verified-execution-provenance.md`](decisions/w1-1b-verified-execution-provenance.md),
+  [`decisions/gate-a-course-correction.md`](decisions/gate-a-course-correction.md),
+  [`decisions/gate-a-item-1-evidence.md`](decisions/gate-a-item-1-evidence.md),
   and
   [`decisions/f10-scientific-controls.md`](decisions/f10-scientific-controls.md).
-- **Corrected scope:** complete Gate A items **1, 2, 4, 5, 6, 8, and 9**. Preserve items **3 and
-  7** with regression evidence. Item 8 is part of Gate A and must precede item 9.
+- **Corrected remaining scope:** complete Gate A items **2, 4, 5, 6, 8, and 9**. Preserve items
+  **1, 3, and 7** with regression evidence. Item 8 is part of Gate A and must precede item 9.
 
-This revision implements the accepted W1.1b companion's provenance/admission boundary. It changes
-no mathematical semantics, Gate A criterion, accepted comparison policy, security isolation claim,
-or phase ordering. Where new semantics are required, it schedules an explicit architect-reviewed
-successor decision before production code.
+This revision records the accepted execution-surface course correction and exact Gate A item 1
+evidence. It changes no mathematical semantics, Gate A criterion, accepted comparison policy,
+security isolation claim, or phase ordering. Where new semantics are required, it schedules an
+explicit architect-reviewed successor decision before production code.
 
 ---
 
@@ -38,7 +40,7 @@ The blocking audit replaced Revision 4's scope premise with evidence:
 
 | Gate A item | Current status | Consequence for this plan |
 |---|---|---|
-| 1. 1,000 generated fixtures are structurally valid | **Open** | W2 must implement the capped generator and publish the exact denominator/result |
+| 1. 1,000 generated fixtures are structurally valid | **Satisfied by exact campaign evidence** | Preserve `decisions/gate-a-item-1-evidence.md` and the deterministic campaign tests |
 | 2. At least 99% load on all initial adapters, or every failure is typed and explained | **Open** | W3 must run a per-adapter campaign; the paused llama.cpp path is blocking |
 | 3. Reference and independent validator agree | **Satisfied by focused evidence** | Preserve the three-test F-06 result as a regression gate |
 | 4. Two clean reference adapters produce zero unresolved divergences | **Open** | W3 must first identify the exact pair, then run and report the campaign |
@@ -447,8 +449,8 @@ research mutator framework.
 
 Run and record, without committing artifacts:
 
-1. exactly 1,000 generated in-profile fixtures through schema and `FixtureBundle` structural
-   validation;
+1. **Complete:** exactly 1,000 generated in-profile fixtures through schema and `FixtureBundle`
+   structural validation, recorded in `decisions/gate-a-item-1-evidence.md`;
 2. clean same-engine repeatability before every differential judgment;
 3. each of the five fault classes against its clean counterpart;
 4. correct earliest-observable localization against W2.2 ground truth;
@@ -459,8 +461,9 @@ Run and record, without committing artifacts:
 Item 5 is not satisfied unless every named class is actually exercised and its rate is reported.
 Item 6 is not satisfied by W1's mechanism alone.
 
-**W2 exit:** item 1 passes 1,000/1,000 structural validation; items 5 and 6 have reproducible
-per-class evidence; the negative-control alert rate is low enough for the Gate A stop condition.
+**W2 exit:** item 1 now passes 1,000/1,000 structural validation. Exit remains open until items 5
+and 6 have reproducible per-class evidence and the negative-control alert rate is low enough for
+the Gate A stop condition.
 
 ---
 
@@ -735,6 +738,14 @@ digest, or unavailable required field is not trusted admission.
 ---
 
 ## 10. Revision history
+
+**Revision 12 (2026-08-24)** — accepts the execution-surface course correction in
+`decisions/gate-a-course-correction.md`, completes WI-1's generator-to-bundle bridge and bounded
+canonical campaign CLI, and records WI-2's single predeclared seed-0 campaign in
+`decisions/gate-a-item-1-evidence.md`. The campaign attempted, structurally validated, published,
+and uniquely identified 1,000 of 1,000 fixtures with zero typed failures. Gate A item 1 is now
+satisfied. Items 2, 4, 5, 6, 8, and 9 remain open; no verdict, replay, adapter, reduction,
+localization, or conformance claim changes.
 
 **Revision 11 (2026-08-22)** — accepts and implements the two W1.1b successors:
 `decisions/w1-1b-candle-closure-contract.md` (bin-target closure subject, dedicated witnessed

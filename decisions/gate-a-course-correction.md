@@ -411,6 +411,9 @@ none. The disposition is NARROW (§ header).
 
 ### WI-1. Generator-to-bundle bridge and campaign driver
 
+**Status:** COMPLETE at `8522f68` on 2026-08-24. The bridge emits real safetensors and honest
+generation-only provenance; the bounded CLI emits a strict-canonical descriptive summary.
+
 **Delivers:** the execution surface Gate A items 1, 4, 5 and 6 all require.
 
 Two parts.
@@ -451,6 +454,9 @@ Requirements:
 count produce byte-identical canonical summaries across two runs.
 
 ### WI-2. Gate A item 1 evidence run
+
+**Status:** COMPLETE on 2026-08-24. The exact 1,000/1,000 result and corpus identity are retained
+in [`gate-a-item-1-evidence.md`](gate-a-item-1-evidence.md).
 
 **Delivers:** Gate A item 1.
 
