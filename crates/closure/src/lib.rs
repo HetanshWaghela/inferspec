@@ -13,6 +13,8 @@
 //! produced manifest is audit data; W1.2's later verified-private-copy launch
 //! binding is a separate accepted design.
 
+pub mod cache;
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -334,11 +336,28 @@ impl<'a> AppleDyldV0Resolver<'a> {
             let found_path = Self::resolve_dependency(dependency, &subject_directory, &rpaths)?;
             let (identity, status, bytes) = match &found_path {
                 Some(path) => component_identity(path)?,
-                None => (
-                    BlobDigest::digest(dependency.target.as_bytes()),
-                    ClosureStatus::Missing,
-                    Vec::new(),
-                ),
+                None => {
+                    match cache::resolve_cache_resident_identity(&dependency.target, "arm64e") {
+                        // Accepted AppleDyldCacheV0 semantics: the component is
+                        // resident in the booted sealed cache; its identity binds
+                        // the install name to the per-image UUID under the
+                        // aggregate cache identity.
+                        Ok(cache_identity) => (
+                            cache_identity.component_digest,
+                            ClosureStatus::CacheResident,
+                            Vec::new(),
+                        ),
+                        Err(
+                            cache::CacheIdentityError::CacheAbsent
+                            | cache::CacheIdentityError::InstallNameAbsent,
+                        ) => (
+                            BlobDigest::digest(dependency.target.as_bytes()),
+                            ClosureStatus::Missing,
+                            Vec::new(),
+                        ),
+                        Err(error) => return Err(cache_error_to_resolver(&error)),
+                    }
+                }
             };
             if seen.insert(identity) {
                 members.push(ResolvedMember {
@@ -438,6 +457,23 @@ fn enqueue_nested(
         }
     }
     Ok(())
+}
+
+/// Maps a cache-identity infrastructure failure to a typed resolver error.
+///
+/// Only unexpected surfaces (unrecognized magic, malformed tables) map here;
+/// absent caches and absent install names are honest outcomes handled at the
+/// call site.
+fn cache_error_to_resolver(error: &cache::CacheIdentityError) -> ResolverError {
+    match error {
+        cache::CacheIdentityError::UnrecognizedMagic
+        | cache::CacheIdentityError::MalformedCache => ResolverError::UnsupportedSurface {
+            surface: "shared_cache_format",
+        },
+        cache::CacheIdentityError::CacheAbsent | cache::CacheIdentityError::InstallNameAbsent => {
+            ResolverError::SubjectNotRegularFile
+        }
+    }
 }
 
 /// Validates one absolute candidate as a readable component.

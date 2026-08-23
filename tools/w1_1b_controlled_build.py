@@ -1196,6 +1196,43 @@ def run_capability_probes(checkout: Path) -> list[dict[str, object]]:
     return entries
 
 
+def platform_posture() -> dict[str, str]:
+    """Return advisory platform posture: SIP status, boot mode, OS build.
+
+    Recorded per the shared-cache identity successor so evidence consumers
+    can detect Permissive-Security boots; these values never participate in
+    any matched digest.
+    """
+
+    sip = run_capture(
+        ["/usr/bin/csrutil", "status"], cwd=ROOT, environment=tool_query_environment()
+    ).strip()
+    boot_mode = run_capture(
+        ["/usr/bin/bputil", "-d"], cwd=ROOT, environment=tool_query_environment()
+    )
+    build = run_capture(
+        ["/usr/bin/sw_vers", "-buildVersion"],
+        cwd=ROOT,
+        environment=tool_query_environment(),
+    ).strip()
+    os_version = run_capture(
+        ["/usr/bin/sw_vers", "-productVersion"],
+        cwd=ROOT,
+        environment=tool_query_environment(),
+    ).strip()
+    secure_mode = "unknown"
+    for line in boot_mode.splitlines():
+        if "Security Mode" in line or "Boot Security" in line:
+            secure_mode = line.split(":", 1)[-1].strip()
+            break
+    return {
+        "sip_status": sip,
+        "secure_boot_mode": secure_mode,
+        "os_build": build,
+        "os_version": os_version,
+    }
+
+
 def resolve_candle_bin_closure(
     cargo: str,
     rustc: str,
@@ -1397,6 +1434,8 @@ def run_controlled_build() -> Path:
             inherited,
             report_directory,
         )
+        stage = "platform-posture"
+        report["platform_posture"] = platform_posture()
         report["outcome"] = "evidence-collected"
     except ControlledBuildError as error:
         report["failure_stage"] = stage
