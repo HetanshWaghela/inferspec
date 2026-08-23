@@ -28,6 +28,110 @@ pub enum ReferenceError {
     /// Evaluation produced a non-finite value or invalid state.
     #[error("invalid reference evaluation: {0}")]
     InvalidEvaluation(String),
+    /// An opt-in mathematical reference fault plan is invalid for the model and scenario.
+    #[error("invalid reference fault: {0}")]
+    InvalidFault(#[from] ReferenceFaultError),
+}
+
+/// A typed failure while validating an opt-in mathematical reference fault.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum ReferenceFaultError {
+    /// The requested decoder layer does not exist in the bound model.
+    #[error("RoPE fault layer {layer} is outside model layer count {layer_count}")]
+    LayerOutOfBounds {
+        /// Requested zero-based decoder layer.
+        layer: u32,
+        /// Number of decoder layers in the bound model.
+        layer_count: u32,
+    },
+    /// The requested position is not actually evaluated by the scenario.
+    #[error(
+        "RoPE fault position {position} is not among {evaluated_positions} evaluated positions"
+    )]
+    PositionNotEvaluated {
+        /// Requested zero-based execution position.
+        position: u32,
+        /// Number of positions the scenario actually evaluates.
+        evaluated_positions: u32,
+    },
+    /// A zero offset would leave the mathematical execution unchanged.
+    #[error("RoPE fault offset must be nonzero")]
+    ZeroOffset,
+    /// Computing the signed offset position overflowed.
+    #[error("RoPE fault position arithmetic overflowed")]
+    PositionArithmeticOverflow,
+    /// The offset position is outside the model context window.
+    #[error(
+        "RoPE fault offset position {shifted_position} is outside model context length {context_length}"
+    )]
+    ContextOutOfBounds {
+        /// Signed position after applying the requested offset.
+        shifted_position: i64,
+        /// Maximum number of positions supported by the bound model.
+        context_length: u32,
+    },
+}
+
+/// One opt-in, execution-level `RoPE` position perturbation.
+///
+/// This is mathematical reference ground truth only. It is intentionally not candidate
+/// detection/localization evidence and does not establish Gate A item 5 or 6.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RopePositionFault {
+    layer: u32,
+    position: u32,
+    offset: i64,
+}
+
+impl RopePositionFault {
+    /// Creates a fault targeting one zero-based decoder layer and evaluated position.
+    #[must_use]
+    pub const fn new(layer: u32, position: u32, offset: i64) -> Self {
+        Self {
+            layer,
+            position,
+            offset,
+        }
+    }
+
+    /// Returns the zero-based decoder layer.
+    #[must_use]
+    pub const fn layer(self) -> u32 {
+        self.layer
+    }
+
+    /// Returns the zero-based evaluated position.
+    #[must_use]
+    pub const fn position(self) -> u32 {
+        self.position
+    }
+
+    /// Returns the signed position offset.
+    #[must_use]
+    pub const fn offset(self) -> i64 {
+        self.offset
+    }
+}
+
+/// An extensible plan for opt-in mathematical reference faults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReferenceFaultPlan {
+    /// Pass an offset position to both query and key `RoPE` at one execution point.
+    RopePosition(RopePositionFault),
+}
+
+impl ReferenceFaultPlan {
+    /// Wraps a [`RopePositionFault`] as a reference fault plan.
+    #[must_use]
+    pub const fn rope_position(fault: RopePositionFault) -> Self {
+        Self::RopePosition(fault)
+    }
+}
+
+impl From<RopePositionFault> for ReferenceFaultPlan {
+    fn from(fault: RopePositionFault) -> Self {
+        Self::rope_position(fault)
+    }
 }
 
 /// One canonical source tensor, stored as both f32 bits and promoted f64 values.
@@ -303,6 +407,13 @@ struct LayerCache {
     values: Vec<Vec<Vec<f64>>>,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct ValidatedRopePositionFault {
+    layer: u32,
+    position: u32,
+    shifted_position: u32,
+}
+
 /// Bound scalar reference model.
 #[derive(Debug, Clone)]
 pub struct ReferenceModel {
@@ -367,8 +478,38 @@ impl ReferenceModel {
     /// Returns a typed reference error when the scenario is invalid for this model or evaluation
     /// produces a non-finite or structurally invalid intermediate.
     pub fn evaluate(&self, scenario: &ScenarioSpec) -> Result<ReferenceRun, ReferenceError> {
+        self.evaluate_internal(scenario, None)
+    }
+
+    /// Evaluates with one opt-in mathematical `RoPE` position fault.
+    ///
+    /// The fault passes the checked offset position to both query and key `RoPE` at exactly the
+    /// selected `(layer, position)`. All other scalar operations and observation coordinates are
+    /// unchanged. The result is mathematical ground truth only; it is not candidate
+    /// detection/localization evidence and does not establish Gate A item 5 or 6.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReferenceError::InvalidFault`] when the plan is not valid for this model and
+    /// scenario, or the same typed reference failures as [`Self::evaluate`].
+    pub fn evaluate_with_fault(
+        &self,
+        scenario: &ScenarioSpec,
+        plan: &ReferenceFaultPlan,
+    ) -> Result<ReferenceRun, ReferenceError> {
+        self.evaluate_internal(scenario, Some(plan))
+    }
+
+    fn evaluate_internal(
+        &self,
+        scenario: &ScenarioSpec,
+        fault_plan: Option<&ReferenceFaultPlan>,
+    ) -> Result<ReferenceRun, ReferenceError> {
         CaseSpec::new(self.model.clone(), scenario.clone())
             .map_err(|error| ReferenceError::InvalidEvaluation(error.to_string()))?;
+        let fault = fault_plan
+            .map(|plan| self.validate_fault(scenario, plan))
+            .transpose()?;
         let mut visible_tokens = scenario.tokens().to_vec();
         let mut caches = vec![LayerCache::default(); self.model.layer_count() as usize];
         let mut observations = Vec::new();
@@ -380,6 +521,7 @@ impl ReferenceModel {
                 committed_len(&caches)?,
                 &mut caches,
                 &mut observations,
+                fault,
             )?;
         }
 
@@ -399,6 +541,7 @@ impl ReferenceModel {
                         committed_len(&caches)?,
                         &mut caches,
                         &mut observations,
+                        fault,
                     )?;
                 }
             }
@@ -411,6 +554,51 @@ impl ReferenceModel {
             committed_positions,
             observations,
             state_digest,
+        })
+    }
+
+    fn validate_fault(
+        &self,
+        scenario: &ScenarioSpec,
+        plan: &ReferenceFaultPlan,
+    ) -> Result<ValidatedRopePositionFault, ReferenceError> {
+        let ReferenceFaultPlan::RopePosition(fault) = *plan;
+        if fault.layer >= self.model.layer_count() {
+            return Err(ReferenceFaultError::LayerOutOfBounds {
+                layer: fault.layer,
+                layer_count: self.model.layer_count(),
+            }
+            .into());
+        }
+
+        let evaluated_positions = evaluated_positions(scenario)?;
+        if fault.position >= evaluated_positions {
+            return Err(ReferenceFaultError::PositionNotEvaluated {
+                position: fault.position,
+                evaluated_positions,
+            }
+            .into());
+        }
+        if fault.offset == 0 {
+            return Err(ReferenceFaultError::ZeroOffset.into());
+        }
+
+        let shifted_position = i64::from(fault.position)
+            .checked_add(fault.offset)
+            .ok_or(ReferenceFaultError::PositionArithmeticOverflow)?;
+        if shifted_position < 0 || shifted_position >= i64::from(self.model.context_length()) {
+            return Err(ReferenceFaultError::ContextOutOfBounds {
+                shifted_position,
+                context_length: self.model.context_length(),
+            }
+            .into());
+        }
+        let shifted_position = u32::try_from(shifted_position)
+            .map_err(|_| ReferenceFaultError::PositionArithmeticOverflow)?;
+        Ok(ValidatedRopePositionFault {
+            layer: fault.layer,
+            position: fault.position,
+            shifted_position,
         })
     }
 
@@ -433,6 +621,7 @@ impl ReferenceModel {
         position: u32,
         caches: &mut [LayerCache],
         observations: &mut Vec<Observation>,
+        fault: Option<ValidatedRopePositionFault>,
     ) -> Result<Vec<f64>, ReferenceError> {
         let hidden = self.model.hidden_size() as usize;
         let embedding = self.weights.tensor("model.embed_tokens.weight")?;
@@ -479,16 +668,22 @@ impl ReferenceModel {
                     .tensor(&format!("{prefix}.self_attn.v_proj.weight"))?,
                 &attention_norm,
             )?;
+            let rope_position = fault
+                .filter(|fault| {
+                    u32::try_from(layer).is_ok_and(|layer| layer == fault.layer)
+                        && fault.position == position
+                })
+                .map_or(position, |fault| fault.shifted_position);
             let query = rotate_heads(
                 &query,
                 self.model.query_head_count(),
-                position,
+                rope_position,
                 self.model.rope_theta(),
             )?;
             let key = rotate_heads(
                 &key,
                 self.model.kv_head_count(),
-                position,
+                rope_position,
                 self.model.rope_theta(),
             )?;
             observe(
@@ -676,6 +871,21 @@ impl ReferenceModel {
         )?;
         Ok(logits)
     }
+}
+
+fn evaluated_positions(scenario: &ScenarioSpec) -> Result<u32, ReferenceFaultError> {
+    let prompt_positions = u32::try_from(scenario.tokens().len())
+        .map_err(|_| ReferenceFaultError::PositionArithmeticOverflow)?;
+    let continuation_positions = match scenario.max_new_tokens() {
+        Some(steps) => steps
+            .get()
+            .checked_sub(1)
+            .ok_or(ReferenceFaultError::PositionArithmeticOverflow)?,
+        None => 0,
+    };
+    prompt_positions
+        .checked_add(continuation_positions)
+        .ok_or(ReferenceFaultError::PositionArithmeticOverflow)
 }
 
 fn checked_elements(shape: &[u32]) -> Result<usize, ReferenceError> {

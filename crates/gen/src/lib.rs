@@ -3,8 +3,10 @@
 //! This crate implements the W2.4 capped v0 generator: a pinned `ChaCha8Rng`
 //! seeded choice sequence that produces structurally valid dense Llama-like
 //! GQA/RMSNorm/RoPE/gated-MLP models in fp32, greedy-decode scenarios, and
-//! deterministic source weights.  It also defines the five seeded-fault
-//! operators required by Gate A item 5.
+//! deterministic source weights.  It also exposes five stable labels for
+//! provisional, deterministic source-weight perturbations.  These labels are
+//! useful for fixture plumbing and reproducibility, but are not implementations
+//! of runtime `RoPE`, masking, KV-cache, transposition, or omission faults.
 //!
 //! # Invariants
 //!
@@ -88,27 +90,28 @@ impl ChoiceSequence {
     }
 }
 
-/// One of the five seeded-fault classes required by Gate A item 5.
+/// Stable labels for provisional deterministic source-weight perturbations.
 ///
-/// Each fault has a clean negative-control counterpart: the same model and
-/// scenario without the fault applied.  The fault is a deterministic
-/// transformation of the source weights, not a change to the model or scenario.
+/// Each perturbation has a clean counterpart: the same model, scenario, and
+/// base weight bytes generated from the same seed.  The current implementation
+/// only changes bytes in one selected tensor; it does not alter runtime
+/// execution semantics and must not be treated as Gate A item-5 evidence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FaultKind {
-    /// `RoPE` position indexing is corrupted by shifting position indices.
+    /// A provisional sign inversion of every value in the selected tensor.
     RopePosition,
-    /// Causal attention masking is corrupted by flipping the mask.
+    /// A provisional zeroing of every value in the selected tensor.
     AttentionMask,
-    /// A weight matrix is transposed relative to its expected shape.
+    /// A provisional deterministic reversal of values in the selected tensor.
     WeightTransposition,
-    /// KV-cache position advance is corrupted by offsetting the position.
+    /// A provisional cyclic shift of values in the selected tensor.
     KvPositionAdvance,
-    /// A tensor is zeroed (omitted) rather than carrying its generated values.
+    /// A provisional negative-zero fill of the selected tensor.
     TensorOmission,
 }
 
 impl FaultKind {
-    /// Returns the five fault classes in canonical order.
+    /// Returns the five provisional perturbation labels in canonical order.
     #[must_use]
     pub const fn all() -> [FaultKind; 5] {
         [
@@ -120,7 +123,7 @@ impl FaultKind {
         ]
     }
 
-    /// Returns the stable canonical name for provenance.
+    /// Returns the stable canonical string for this provisional label.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -133,7 +136,7 @@ impl FaultKind {
     }
 }
 
-/// A generated model with its source weights and optional fault.
+/// A generated model with its source weights and optional perturbation label.
 #[derive(Debug, Clone)]
 pub struct GeneratedFixture {
     seed: u64,
@@ -170,13 +173,13 @@ impl GeneratedFixture {
         &self.weights
     }
 
-    /// Returns the applied fault, if any.
+    /// Returns the applied provisional source-weight perturbation label, if any.
     #[must_use]
     pub const fn fault(&self) -> Option<FaultKind> {
         self.fault
     }
 
-    /// Returns the index of the tensor targeted by the fault, if applicable.
+    /// Returns the index of the tensor targeted by the perturbation, if applicable.
     #[must_use]
     pub const fn fault_tensor_index(&self) -> Option<u64> {
         self.fault_tensor_index
@@ -202,7 +205,7 @@ impl GeneratedFixture {
 /// Constrained dimension bounds for the v0 generator.
 ///
 /// These bounds keep generated models small enough for fast local execution
-/// while exercising the structural variation needed by Gate A.
+/// while exercising the structural variation needed by the campaign.
 struct DimensionBounds {
     /// Candidate hidden sizes, all even and divisible by common head counts.
     hidden_sizes: &'static [u32],
@@ -265,7 +268,7 @@ impl Generator {
         let mut choices = ChoiceSequence::from_seed(seed);
         let model = self.generate_model(&mut choices);
         let scenario = self.generate_scenario(&mut choices, &model);
-        let weights = Self::generate_weights(&model, &mut choices, None);
+        let weights = Self::generate_weights(&model, &mut choices);
         let choice_count = choices.choices().len();
         GeneratedFixture {
             seed,
@@ -278,20 +281,26 @@ impl Generator {
         }
     }
 
-    /// Generates one faulted fixture from a seed.
+    /// Generates one provisionally perturbed fixture from a seed.
     ///
-    /// The faulted fixture shares the same model and scenario as the clean
-    /// fixture generated from the same seed, but its source weights are
-    /// transformed by the specified fault.  This produces the clean/faulted
-    /// pair required by Gate A item 5.
+    /// The perturbed fixture shares the same model and scenario as the clean
+    /// fixture generated from the same seed.  Its base weights are generated
+    /// on the identical RNG stream; one target-selection draw is then consumed
+    /// and the selected tensor receives the named source-weight perturbation.
+    /// The result is plumbing for reproducible pairs, not a semantic runtime
+    /// fault and not Gate A item-5 evidence.
     #[must_use]
     pub fn generate_faulted(&self, seed: u64, fault: FaultKind) -> GeneratedFixture {
         let mut choices = ChoiceSequence::from_seed(seed);
         let model = self.generate_model(&mut choices);
         let scenario = self.generate_scenario(&mut choices, &model);
+        let mut values = Self::generate_weight_values(&model, &mut choices);
+        // Keep target selection after all base-weight draws.  This guarantees
+        // that `generate(seed)` and `generate_faulted(seed, ...)` have exactly
+        // the same model, scenario, and unperturbed weight stream.
         let fault_tensor_index = Self::select_fault_tensor(&mut choices, &model);
-        let weights =
-            Self::generate_weights(&model, &mut choices, Some((fault, fault_tensor_index)));
+        apply_provisional_weight_perturbation(&model, &mut values, fault, fault_tensor_index);
+        let weights = Self::serialize_weights(&values);
         let choice_count = choices.choices().len();
         GeneratedFixture {
             seed,
@@ -372,13 +381,14 @@ impl Generator {
     /// Generates deterministic little-endian f32 source weights for the model.
     ///
     /// Weights are drawn from a small, finite, reproducible set so that the
-    /// reference forward pass produces deterministic, finite logits.  When a
-    /// fault is specified, the indicated tensor is corrupted.
-    fn generate_weights(
-        model: &ModelSpec,
-        choices: &mut ChoiceSequence,
-        fault: Option<(FaultKind, u64)>,
-    ) -> Vec<u8> {
+    /// reference forward pass produces deterministic, finite logits.
+    fn generate_weights(model: &ModelSpec, choices: &mut ChoiceSequence) -> Vec<u8> {
+        let values = Self::generate_weight_values(model, choices);
+        Self::serialize_weights(&values)
+    }
+
+    /// Generates the finite f32 values that make up the source weights.
+    fn generate_weight_values(model: &ModelSpec, choices: &mut ChoiceSequence) -> Vec<f32> {
         let param_count = model.parameter_count();
         let element_count = usize::try_from(param_count).expect("parameter count fits usize");
         let mut values: Vec<f32> = Vec::with_capacity(element_count);
@@ -392,20 +402,20 @@ impl Generator {
             values.push(value);
         }
 
-        // Apply fault if requested.
-        if let Some((fault_kind, tensor_index)) = fault {
-            apply_fault(model, &mut values, fault_kind, tensor_index);
-        }
+        values
+    }
 
+    /// Serializes f32 values as little-endian bytes.
+    fn serialize_weights(values: &[f32]) -> Vec<u8> {
         // Serialize as little-endian f32 bytes.
-        let mut bytes = Vec::with_capacity(element_count * 4);
-        for value in &values {
+        let mut bytes = Vec::with_capacity(values.len() * 4);
+        for value in values {
             bytes.extend_from_slice(&value.to_bits().to_le_bytes());
         }
         bytes
     }
 
-    /// Selects which tensor index a fault targets.
+    /// Selects which tensor index a provisional perturbation targets.
     fn select_fault_tensor(choices: &mut ChoiceSequence, model: &ModelSpec) -> u64 {
         let total_tensors = model.expected_tensors().count() as u64;
         choices.draw_in(total_tensors)
@@ -462,12 +472,17 @@ impl Default for Generator {
     }
 }
 
-/// Applies a seeded fault to the source-weight values.
+/// Applies a provisional source-weight perturbation to one tensor.
 ///
-/// Each fault targets a specific tensor and corrupts it deterministically.
-/// The corruption is designed to be detectable by the oracle's differential
-/// comparison while remaining a valid (non-NaN, non-Inf) weight pattern.
-fn apply_fault(model: &ModelSpec, values: &mut [f32], fault: FaultKind, tensor_index: u64) {
+/// These operations intentionally operate only on the serialized source
+/// values.  They are deterministic and finite, but do not model the runtime
+/// semantics suggested by their public labels.
+fn apply_provisional_weight_perturbation(
+    model: &ModelSpec,
+    values: &mut [f32],
+    fault: FaultKind,
+    tensor_index: u64,
+) {
     let tensors: Vec<TensorSpec> = model.expected_tensors().collect();
     let Ok(index) = usize::try_from(tensor_index) else {
         return;
@@ -500,52 +515,60 @@ fn apply_fault(model: &ModelSpec, values: &mut [f32], fault: FaultKind, tensor_i
         return;
     }
 
+    let slice = &mut values[offset..offset + element_count];
+    let original = slice.to_vec();
+
     match fault {
-        FaultKind::TensorOmission => {
-            // Zero out the entire target tensor.
-            for value in &mut values[offset..offset + element_count] {
-                *value = 0.0;
-            }
-        }
         FaultKind::RopePosition => {
-            // Corrupt RoPE-sensitive weights by negating q_proj or k_proj values.
-            // This shifts the effective position encoding.
-            for value in &mut values[offset..offset + element_count] {
+            // Provisional source perturbation: negate the target tensor.
+            for value in slice.iter_mut() {
                 *value = -*value;
             }
         }
         FaultKind::AttentionMask => {
-            // Corrupt attention by zeroing o_proj (output projection),
-            // which breaks the attention output path.
-            for value in &mut values[offset..offset + element_count] {
+            // Provisional source perturbation: fill the target tensor with
+            // positive-zero bits.
+            for value in slice.iter_mut() {
                 *value = 0.0;
             }
         }
+        FaultKind::TensorOmission => {
+            // Provisional source perturbation: fill the target tensor with
+            // negative-zero bits.  This remains distinct from the mask label
+            // in content identity while making no semantic omission claim.
+            for value in slice.iter_mut() {
+                *value = -0.0;
+            }
+        }
         FaultKind::WeightTransposition => {
-            // Transpose the tensor by reversing element order within each row.
-            // For a 2D tensor [rows, cols], swap rows and columns conceptually
-            // by reversing the flat layout.
+            // Provisional source perturbation: reverse each row of a 2D tensor,
+            // or the complete flat tensor for another rank.  This is not a
+            // shape-changing matrix transpose.
             if spec.shape().len() == 2 {
                 let rows = usize::try_from(spec.shape()[0]).unwrap_or(1);
                 let cols = usize::try_from(spec.shape()[1]).unwrap_or(1);
-                let slice = &mut values[offset..offset + element_count];
                 for r in 0..rows {
                     let row_start = r * cols;
                     slice[row_start..row_start + cols].reverse();
                 }
+            } else {
+                slice.reverse();
             }
         }
         FaultKind::KvPositionAdvance => {
-            // Corrupt KV-cache by shifting k_proj or v_proj values by one position.
-            // This simulates a position-advance bug.
-            if element_count > 1 {
-                let last = values[offset + element_count - 1];
-                for i in (offset + 1..offset + element_count).rev() {
-                    values[i] = values[i - 1];
-                }
-                values[offset] = last;
-            }
+            // Provisional source perturbation: rotate the target tensor by one
+            // element.  This does not alter any runtime KV-cache position.
+            slice.rotate_right(1);
         }
+    }
+
+    // The generated palette is nonzero, but keep the perturbation contract
+    // explicit even if the palette or selection policy changes later: every
+    // valid target must differ from its clean counterpart.
+    if slice == original.as_slice()
+        && let Some(first) = slice.first_mut()
+    {
+        *first = -*first;
     }
 }
 
@@ -553,6 +576,31 @@ fn apply_fault(model: &ModelSpec, values: &mut [f32], fault: FaultKind, tensor_i
 mod tests {
     use super::*;
     use inferspec_schema::ScenarioKind;
+
+    fn tensor_byte_range(model: &ModelSpec, tensor_index: u64) -> std::ops::Range<usize> {
+        let mut element_offset = 0_usize;
+        for (index, tensor) in model.expected_tensors().enumerate() {
+            let element_count: usize = tensor
+                .shape()
+                .iter()
+                .map(|dimension| usize::try_from(*dimension).expect("dimension fits usize"))
+                .product();
+            if u64::try_from(index).expect("tensor index fits u64") == tensor_index {
+                return element_offset * 4..(element_offset + element_count) * 4;
+            }
+            element_offset += element_count;
+        }
+        panic!("tensor index {tensor_index} is out of range");
+    }
+
+    fn replay_target_and_choice_count(generator: &Generator, seed: u64) -> (u64, usize) {
+        let mut choices = ChoiceSequence::from_seed(seed);
+        let model = generator.generate_model(&mut choices);
+        let _scenario = generator.generate_scenario(&mut choices, &model);
+        let _values = Generator::generate_weight_values(&model, &mut choices);
+        let target = Generator::select_fault_tensor(&mut choices, &model);
+        (target, choices.choices().len())
+    }
 
     #[test]
     fn same_seed_produces_same_clean_fixture() {
@@ -598,31 +646,60 @@ mod tests {
     }
 
     #[test]
-    fn faulted_fixture_shares_model_and_scenario_with_clean() {
+    fn perturbed_fixture_pairs_preserve_base_bytes_outside_target() {
         let generator = Generator::new();
-        let clean = generator.generate(99);
-        for fault in FaultKind::all() {
-            let faulted = generator.generate_faulted(99, fault);
-            assert_eq!(clean.model(), faulted.model());
-            assert_eq!(clean.scenario(), faulted.scenario());
-            assert_eq!(faulted.fault(), Some(fault));
-            // Weights must differ (the fault corrupts something).
-            assert_ne!(
-                clean.weights(),
-                faulted.weights(),
-                "fault {fault:?} did not change weights"
-            );
+        for seed in 0..16 {
+            let clean = generator.generate(seed);
+            let (expected_target, expected_choice_count) =
+                replay_target_and_choice_count(&generator, seed);
+            assert_eq!(expected_choice_count, clean.choice_count() + 1);
+
+            for fault in FaultKind::all() {
+                let faulted = generator.generate_faulted(seed, fault);
+                assert_eq!(clean.model(), faulted.model());
+                assert_eq!(clean.scenario(), faulted.scenario());
+                assert_eq!(faulted.fault(), Some(fault));
+                assert_eq!(faulted.fault_tensor_index(), Some(expected_target));
+                assert_eq!(faulted.choice_count(), expected_choice_count);
+
+                let target = tensor_byte_range(clean.model(), expected_target);
+                assert_eq!(
+                    &clean.weights()[..target.start],
+                    &faulted.weights()[..target.start],
+                    "seed {seed} label {fault:?} changed bytes before target tensor"
+                );
+                assert_eq!(
+                    &clean.weights()[target.end..],
+                    &faulted.weights()[target.end..],
+                    "seed {seed} label {fault:?} changed bytes after target tensor"
+                );
+                assert_ne!(
+                    &clean.weights()[target.clone()],
+                    &faulted.weights()[target],
+                    "seed {seed} label {fault:?} did not change target tensor bytes"
+                );
+            }
         }
     }
 
     #[test]
-    fn same_seed_and_fault_produces_same_faulted_fixture() {
+    fn same_seed_and_label_produces_same_perturbed_fixture() {
         let generator = Generator::new();
-        let fault = FaultKind::TensorOmission;
-        let a = generator.generate_faulted(7, fault);
-        let b = generator.generate_faulted(7, fault);
-        assert_eq!(a.weights(), b.weights());
-        assert_eq!(a.fault_tensor_index(), b.fault_tensor_index());
+        for fault in FaultKind::all() {
+            let a = generator.generate_faulted(7, fault);
+            let b = generator.generate_faulted(7, fault);
+            assert_eq!(a.weights(), b.weights());
+            assert_eq!(a.fault_tensor_index(), b.fault_tensor_index());
+            assert_eq!(a.choice_count(), b.choice_count());
+        }
+    }
+
+    #[test]
+    fn provisional_labels_with_distinct_transforms_do_not_collapse_identity_bytes() {
+        let generator = Generator::new();
+        let mask = generator.generate_faulted(7, FaultKind::AttentionMask);
+        let omission = generator.generate_faulted(7, FaultKind::TensorOmission);
+        assert_ne!(mask.weights(), omission.weights());
     }
 
     #[test]

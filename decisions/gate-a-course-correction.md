@@ -120,7 +120,7 @@ Open: **1, 2, 4, 5, 6, 8, 9.** Satisfied by focused evidence: **3, 7.**
 | 1 | Campaign driver **and** the generator-to-bundle bridge (§2.5) | 2 to 4 days |
 | 2 | Campaign driver, plus the llama.cpp `PAUSE` (external, W3.1) | blocked on W3.1 |
 | 4 | Campaign driver, plus W3.0 pair identification | ~1 week after driver |
-| 5 | Campaign driver. Five `FaultKind` operators already exist in `crates/gen`. | ~1 week after driver |
+| 5 | Campaign driver plus five semantic operators and ground truth. Later audit confirmed the existing `FaultKind` paths were only provisionally named source-weight perturbations; see `w2-fault-ground-truth.md`. | open after first semantic operator |
 | 6 | Campaign driver plus W2.1 localization metrics (not started) | ~2 weeks after driver |
 | 8 | `crates/reduce` is empty; W4.0 target decision not made | largest remaining |
 | 9 | W1.2 replay mechanics; depends on item 8 | after 8 |
@@ -470,6 +470,8 @@ denial, or a tool crash, that is a harness failure: repair it and rerun the full
 **Acceptance:** the evidence record is committed to `decisions/`. The artifacts are not.
 
 ### WI-3. R1 prior-art record
+
+**Status:** COMPLETE on 2026-08-24 in `prior-art-numerics-tooling.md`.
 
 **Delivers:** `decisions/prior-art-numerics-tooling.md`, workstream R1.
 
