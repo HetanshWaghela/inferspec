@@ -1,14 +1,16 @@
 # InferSpec execution plan — Gate A completion
 
-- **Status:** Revision 16 accepted for execution. The execution-surface course correction is
+- **Status:** Revision 17 accepted for execution. The execution-surface course correction is
   active, WI-1/WI-2, W2.1, and R1 are complete, and Gate A item 1 is satisfied by a single
   predeclared 1,000/1,000 structural-validity campaign. W2.2 is complete with canonical
   replay-derived ground truth for all five mathematical reference fault operators and a bounded
-  aggregate campaign/corpus manifest. Items 3 and 7 retain their focused evidence.
+  aggregate campaign/corpus manifest plus a bounded read-only verifier. W2.4's generator can now
+  consume retained or reducer-mutated choice sequences with typed exact-consumption failures.
+  Items 3 and 7 retain their focused evidence.
   Items 2, 4, 5, 6, 8, and 9 remain open. This status authorizes no product claim or trusted replay.
 - **Approval date:** 2026-08-24
 - **Evidence snapshot:** 2026-08-24
-- **Revision:** 16 — latest execution plan. See §10.
+- **Revision:** 17 — latest execution plan. See §10.
 - **Owner:** InferSpec architect
 - **Governing source:** [`inferspec_final_flexible_plan.md`](inferspec_final_flexible_plan.md).
   That document remains normative. If this plan conflicts with it, the governing plan wins.
@@ -421,7 +423,8 @@ boundary, actual first difference for eligible cases, visibility boundary, and e
 exclusions. A second strict manifest binds one to 1,000 consecutive seeds, ordered fixture
 identities, one common choice-sequence digest and evaluated-position count per entry, all five exact
 artifact digests and classifications per entry, and separate corpus and campaign identities under
-an enforced target policy. It contains no candidate or verdict fields.
+an enforced target policy. A bounded read-only CLI verifies the exact detached tree inventory and
+artifact bindings without replaying fixtures. It contains no candidate or verdict fields.
 
 Define canonical identities for:
 
@@ -450,6 +453,12 @@ The types consume the accepted W1.P profile. They do not add a tolerance constru
 override, or escape hatch.
 
 #### W2.4 — capped `crates/gen` v0 (L)
+
+**Status:** COMPLETE as a bounded generation mechanism in Revision 17. Seeded and supplied-choice
+paths share one implementation; recorded clean and provisional-fault sequences regenerate exact
+fixtures, while underflow and trailing candidates fail with typed errors. Supplied candidates are
+borrowed, so an unused overlong tail is not copied. This is reducer plumbing, not W4 execution or
+evidence.
 
 Implement validity-by-construction generation over a seeded choice sequence:
 
@@ -762,6 +771,16 @@ digest, or unavailable required field is not trusted admission.
 ---
 
 ## 10. Revision history
+
+**Revision 17 (2026-08-24)** — closes the generator's retained-choice execution gap and adds a
+detached campaign consumer. `crates/gen` can regenerate clean or provisionally perturbed fixtures
+from an exact caller-supplied `u64` sequence through the same validity-by-construction path used by
+the pinned RNG. It rejects underflow and unused trailing choices with typed positions/counts,
+borrows supplied input, and documents the origin seed as non-authoritative for mutated sequences.
+The CLI can now verify a persisted ground-truth tree with fixed inventory, symlink/type rejection,
+bounded reads, strict parsing, and exact artifact-to-manifest binding before emitting the original
+canonical manifest bytes. Neither mechanism supplies trusted replay, a reduction oracle, candidate
+execution, comparison policy, or Gate A item-5/6/8/9 evidence.
 
 **Revision 16 (2026-08-24)** — completes W2.2's aggregate identity boundary. The strict
 `inferspec.fault-ground-truth-campaign` manifest binds contiguous ordinals and seeds, unique fixture

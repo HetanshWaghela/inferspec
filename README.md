@@ -80,6 +80,20 @@ into the checkout under the trusted-workflow model; they are not same-UID or adv
 isolation. This command produces mathematical ground truth only, never candidate results, policy,
 localization rates, a verdict, or Gate A item-5/item-6 evidence.
 
+An already-published tree can be checked without regenerating fixtures or opening the fixture
+store:
+
+```sh
+cargo run --locked --bin inferspec -- verify-ground-truth \
+  --artifacts /absolute/path/to/inferspec-ground-truth
+```
+
+The verifier accepts only the exact manifest/ordinal/five-artifact inventory, rejects symlinks and
+non-regular entries, bounds every read, parses strict canonical JSON, and checks every detached
+artifact against the manifest. On success it emits the verified manifest bytes exactly, without a
+trailing newline. This is a read-only integrity check under the same trusted-workflow filesystem
+model; it does not re-establish replay-derived `evaluated_positions` or any candidate result.
+
 ## W1.1a Rust ISA evidence
 
 The source-controlled launcher below is the only W1.1a build evidence path. It rejects ambient

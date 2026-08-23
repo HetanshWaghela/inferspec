@@ -3,8 +3,7 @@
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io;
-use std::io::Write;
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
@@ -12,16 +11,34 @@ use inferspec_fixture::{FixtureBundle, FixtureStore};
 use inferspec_gen::{GENERATOR_VERSION, Generator, RNG_ALGORITHM, materialize};
 use inferspec_ground_truth::derive_ground_truth_campaign;
 use inferspec_schema::canonical_json;
-use inferspec_schema::{BlobDigest, ValidationCode};
+use inferspec_schema::{
+    BlobDigest, GroundTruthCampaignSpec, GroundTruthSpec, SemanticFaultKind, ValidationCode,
+};
 use serde::Serialize;
 
 const NO_CLAIMS_LINE: &str = "InferSpec proof phase: no conformance claims are available yet";
-const USAGE: &str = "usage: inferspec [generate --count <N> --seed <SEED> --store <PATH> | ground-truth --count <N> --seed <SEED> --store <PATH> --artifacts <PATH>]";
+const USAGE: &str = "usage: inferspec [generate --count <N> --seed <SEED> --store <PATH> | ground-truth --count <N> --seed <SEED> --store <PATH> --artifacts <PATH> | verify-ground-truth --artifacts <PATH>]";
 const GENERATE_USAGE: &str = "usage: inferspec generate --count <N> --seed <SEED> --store <PATH>";
 const GROUND_TRUTH_USAGE: &str =
     "usage: inferspec ground-truth --count <N> --seed <SEED> --store <PATH> --artifacts <PATH>";
+const VERIFY_GROUND_TRUTH_USAGE: &str = "usage: inferspec verify-ground-truth --artifacts <PATH>";
 const CAMPAIGN_SUMMARY_SCHEMA: &str = "inferspec.generation-campaign";
 const CAMPAIGN_SUMMARY_VERSION: u32 = 0;
+
+/// Maximum bytes admitted for the detached campaign manifest verifier.
+const VERIFY_MANIFEST_MAX_BYTES: u64 = 16 * 1024 * 1024;
+/// Maximum bytes admitted for each detached ground-truth artifact.
+const VERIFY_ARTIFACT_MAX_BYTES: u64 = 64 * 1024;
+
+// Keep the filename order local to the CLI until the schema exposes its
+// closed campaign-kind list. The order is part of the v0 artifact contract.
+const GROUND_TRUTH_FAULT_KINDS: [SemanticFaultKind; 5] = [
+    SemanticFaultKind::RopePosition,
+    SemanticFaultKind::WeightTransposition,
+    SemanticFaultKind::KvKeyPositionAdvance,
+    SemanticFaultKind::MlpOutputContributionOmission,
+    SemanticFaultKind::AttentionSelfOnlyMask,
+];
 
 /// Gate-A-oriented campaign cap. Keeping this bound explicit prevents an
 /// accidental unbounded campaign from exhausting local disk or memory.
@@ -39,6 +56,9 @@ fn main() -> ExitCode {
         }
         Some(command) if command == OsStr::new("generate") => run_generate(&arguments[1..]),
         Some(command) if command == OsStr::new("ground-truth") => run_ground_truth(&arguments[1..]),
+        Some(command) if command == OsStr::new("verify-ground-truth") => {
+            run_verify_ground_truth(&arguments[1..])
+        }
         Some(_) => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -101,6 +121,10 @@ struct GroundTruthOptions {
     artifacts: PathBuf,
 }
 
+struct VerifyGroundTruthOptions {
+    artifacts: PathBuf,
+}
+
 struct ParsedCampaignOptions {
     count: u64,
     base_seed: u64,
@@ -160,6 +184,32 @@ fn run_ground_truth(arguments: &[OsString]) -> ExitCode {
     }
 }
 
+fn run_verify_ground_truth(arguments: &[OsString]) -> ExitCode {
+    let Ok(options) = parse_verify_ground_truth_options(arguments) else {
+        eprintln!("{VERIFY_GROUND_TRUTH_USAGE}");
+        return ExitCode::from(2);
+    };
+
+    match verify_ground_truth_artifacts(&options.artifacts) {
+        Ok(manifest_bytes) => {
+            let stdout = std::io::stdout();
+            let mut stdout = stdout.lock();
+            if let Err(error) = stdout
+                .write_all(&manifest_bytes)
+                .and_then(|()| stdout.flush())
+            {
+                eprintln!("ground-truth verification output failed: {error}");
+                return ExitCode::from(1);
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("ground-truth verification failed: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn parse_generate_options(arguments: &[OsString]) -> Result<GenerateOptions, ()> {
     let options = parse_campaign_options(arguments, false)?;
     Ok(GenerateOptions {
@@ -176,6 +226,20 @@ fn parse_ground_truth_options(arguments: &[OsString]) -> Result<GroundTruthOptio
         base_seed: options.base_seed,
         store: options.store,
         artifacts: options.artifacts.ok_or(())?,
+    })
+}
+
+fn parse_verify_ground_truth_options(
+    arguments: &[OsString],
+) -> Result<VerifyGroundTruthOptions, ()> {
+    if arguments.len() != 2 || arguments[0] != OsStr::new("--artifacts") {
+        return Err(());
+    }
+    if arguments[1] == OsStr::new("") {
+        return Err(());
+    }
+    Ok(VerifyGroundTruthOptions {
+        artifacts: PathBuf::from(&arguments[1]),
     })
 }
 
@@ -346,6 +410,253 @@ fn ground_truth_campaign(
     let manifest_bytes = campaign.manifest().canonical_json()?;
     persist_ground_truth_artifacts(&artifacts_path, &manifest_bytes, &campaign)?;
     Ok(manifest_bytes)
+}
+
+/// Verifies one already-published ground-truth artifact tree without loading
+/// the fixture store or replaying any fixture.
+fn verify_ground_truth_artifacts(root: &Path) -> io::Result<Vec<u8>> {
+    // `symlink_metadata` is deliberate throughout this inventory walk: this
+    // is trusted-workflow integrity checking, not same-UID adversarial
+    // filesystem race isolation. The verifier rejects symlinks present when
+    // each path is inspected and bounds all file reads below.
+    require_directory(root, "artifact root")?;
+    verify_root_inventory(root)?;
+
+    let manifest_path = root.join("manifest.canonical.json");
+    let manifest_bytes = read_bounded_regular_file(
+        &manifest_path,
+        VERIFY_MANIFEST_MAX_BYTES,
+        "manifest.canonical.json",
+    )?;
+    let manifest = GroundTruthCampaignSpec::from_canonical_json(&manifest_bytes)
+        .map_err(|error| io::Error::other(format!("manifest is invalid: {error}")))?;
+
+    let detached = verify_detached_artifact_inventory(root, &manifest)?;
+    manifest
+        .verify_artifacts(&detached)
+        .map_err(|error| io::Error::other(format!("artifact binding failed: {error}")))?;
+
+    Ok(manifest_bytes)
+}
+
+fn verify_root_inventory(root: &Path) -> io::Result<()> {
+    let mut manifest_seen = false;
+    let mut artifacts_seen = false;
+    for entry in fs::read_dir(root)
+        .map_err(|error| io::Error::other(format!("cannot read artifact root: {error}")))?
+    {
+        let entry = entry
+            .map_err(|error| io::Error::other(format!("cannot inspect artifact root: {error}")))?;
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path).map_err(|error| {
+            io::Error::other(format!(
+                "cannot inspect root entry {}: {error}",
+                path.display()
+            ))
+        })?;
+        if metadata.file_type().is_symlink() {
+            return Err(io::Error::other(format!(
+                "root entry {} must not be a symlink",
+                path.display()
+            )));
+        }
+        match entry.file_name().as_os_str() {
+            name if name == OsStr::new("manifest.canonical.json") => {
+                if manifest_seen {
+                    return Err(io::Error::other(
+                        "artifact root contains duplicate manifest.canonical.json",
+                    ));
+                }
+                manifest_seen = true;
+                if !metadata.file_type().is_file() {
+                    return Err(io::Error::other(
+                        "manifest.canonical.json must be a regular file",
+                    ));
+                }
+            }
+            name if name == OsStr::new("artifacts") => {
+                if artifacts_seen {
+                    return Err(io::Error::other(
+                        "artifact root contains duplicate artifacts directory",
+                    ));
+                }
+                artifacts_seen = true;
+                if !metadata.file_type().is_dir() {
+                    return Err(io::Error::other("artifacts must be a directory"));
+                }
+            }
+            _ => {
+                return Err(io::Error::other(format!(
+                    "artifact root contains unexpected entry {}",
+                    path.display()
+                )));
+            }
+        }
+    }
+    if !manifest_seen {
+        return Err(io::Error::other(
+            "artifact root is missing manifest.canonical.json",
+        ));
+    }
+    if !artifacts_seen {
+        return Err(io::Error::other(
+            "artifact root is missing artifacts directory",
+        ));
+    }
+    Ok(())
+}
+
+fn verify_detached_artifact_inventory(
+    root: &Path,
+    manifest: &GroundTruthCampaignSpec,
+) -> io::Result<Vec<Vec<GroundTruthSpec>>> {
+    let artifacts_root = root.join("artifacts");
+    require_directory(&artifacts_root, "artifacts")?;
+
+    let expected_ordinals: BTreeSet<OsString> = (0..manifest.entries().len())
+        .map(|ordinal| OsString::from(format!("{ordinal:04}")))
+        .collect();
+    for entry in fs::read_dir(&artifacts_root)
+        .map_err(|error| io::Error::other(format!("cannot read artifacts directory: {error}")))?
+    {
+        let entry = entry.map_err(|error| {
+            io::Error::other(format!("cannot inspect artifacts directory: {error}"))
+        })?;
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path).map_err(|error| {
+            io::Error::other(format!(
+                "cannot inspect ordinal entry {}: {error}",
+                path.display()
+            ))
+        })?;
+        if metadata.file_type().is_symlink() {
+            return Err(io::Error::other(format!(
+                "ordinal entry {} must not be a symlink",
+                path.display()
+            )));
+        }
+        if !expected_ordinals.contains(&entry.file_name()) {
+            return Err(io::Error::other(format!(
+                "artifacts directory contains unexpected entry {}",
+                path.display()
+            )));
+        }
+        if !metadata.file_type().is_dir() {
+            return Err(io::Error::other(format!(
+                "ordinal entry {} must be a directory",
+                path.display()
+            )));
+        }
+    }
+
+    let mut detached = Vec::with_capacity(manifest.entries().len());
+    for ordinal in 0..manifest.entries().len() {
+        let ordinal_directory = artifacts_root.join(format!("{ordinal:04}"));
+        require_directory(&ordinal_directory, &format!("ordinal {ordinal}"))?;
+        detached.push(verify_ordinal_artifacts(&ordinal_directory, ordinal)?);
+    }
+    Ok(detached)
+}
+
+fn verify_ordinal_artifacts(directory: &Path, ordinal: usize) -> io::Result<Vec<GroundTruthSpec>> {
+    let expected_names: BTreeSet<OsString> = GROUND_TRUTH_FAULT_KINDS
+        .into_iter()
+        .map(|kind| OsString::from(format!("{}.canonical.json", kind.as_str())))
+        .collect();
+    for entry in fs::read_dir(directory).map_err(|error| {
+        io::Error::other(format!("cannot read ordinal {ordinal} directory: {error}"))
+    })? {
+        let entry = entry.map_err(|error| {
+            io::Error::other(format!(
+                "cannot inspect ordinal {ordinal} directory: {error}"
+            ))
+        })?;
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path).map_err(|error| {
+            io::Error::other(format!(
+                "cannot inspect artifact {}: {error}",
+                path.display()
+            ))
+        })?;
+        if metadata.file_type().is_symlink() {
+            return Err(io::Error::other(format!(
+                "artifact {} must not be a symlink",
+                path.display()
+            )));
+        }
+        if !expected_names.contains(&entry.file_name()) {
+            return Err(io::Error::other(format!(
+                "ordinal {ordinal} contains unexpected entry {}",
+                path.display()
+            )));
+        }
+        if !metadata.file_type().is_file() {
+            return Err(io::Error::other(format!(
+                "artifact {} must be a regular file",
+                path.display()
+            )));
+        }
+    }
+
+    let mut detached = Vec::with_capacity(GROUND_TRUTH_FAULT_KINDS.len());
+    for kind in GROUND_TRUTH_FAULT_KINDS {
+        let filename = format!("{}.canonical.json", kind.as_str());
+        let path = directory.join(&filename);
+        let bytes = read_bounded_regular_file(
+            &path,
+            VERIFY_ARTIFACT_MAX_BYTES,
+            &format!("ordinal {ordinal} artifact {filename}"),
+        )?;
+        let artifact = GroundTruthSpec::from_canonical_json(&bytes).map_err(|error| {
+            io::Error::other(format!(
+                "ordinal {ordinal} artifact {filename} is invalid: {error}"
+            ))
+        })?;
+        detached.push(artifact);
+    }
+    Ok(detached)
+}
+
+fn require_directory(path: &Path, label: &str) -> io::Result<()> {
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| io::Error::other(format!("{label} is unavailable: {error}")))?;
+    if metadata.file_type().is_symlink() {
+        return Err(io::Error::other(format!("{label} must not be a symlink")));
+    }
+    if !metadata.file_type().is_dir() {
+        return Err(io::Error::other(format!("{label} must be a directory")));
+    }
+    Ok(())
+}
+
+fn read_bounded_regular_file(path: &Path, limit: u64, label: &str) -> io::Result<Vec<u8>> {
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|error| io::Error::other(format!("{label} is unavailable: {error}")))?;
+    if metadata.file_type().is_symlink() {
+        return Err(io::Error::other(format!("{label} must not be a symlink")));
+    }
+    if !metadata.file_type().is_file() {
+        return Err(io::Error::other(format!("{label} must be a regular file")));
+    }
+    if metadata.len() > limit {
+        return Err(io::Error::other(format!(
+            "{label} exceeds the {limit}-byte read limit"
+        )));
+    }
+
+    let file = fs::File::open(path)
+        .map_err(|error| io::Error::other(format!("{label} cannot be opened: {error}")))?;
+    let capacity = usize::try_from(metadata.len()).unwrap_or(usize::MAX);
+    let mut bytes = Vec::with_capacity(capacity.min(usize::try_from(limit).unwrap_or(usize::MAX)));
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|error| io::Error::other(format!("{label} cannot be read: {error}")))?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limit {
+        return Err(io::Error::other(format!(
+            "{label} exceeds the {limit}-byte read limit"
+        )));
+    }
+    Ok(bytes)
 }
 
 fn validation_code_name(code: ValidationCode) -> &'static str {

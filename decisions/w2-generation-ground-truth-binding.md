@@ -119,6 +119,13 @@ content-addressed and intentionally resumable: if a later entry fails, an alread
 may remain in the external fixture store, but no completed artifact tree or success output is
 published. Output paths never enter either identity.
 
+The read-only `inferspec verify-ground-truth --artifacts <PATH>` consumer checks that persisted
+contract independently of generation. It requires exactly the manifest, the consecutive ordinal
+directories, and the five closed fault filenames per ordinal; rejects symlinks and non-regular
+entries; admits at most 16 MiB for the manifest and 64 KiB per artifact; parses every document as
+strict canonical JSON; and invokes the manifest's detached binding verification before emitting
+the exact manifest bytes. It performs no fixture-store access, generation, or replay.
+
 The manifest stores artifact digests rather than treating copied summary fields as truth. Its
 verification API requires every supplied artifact's exact digest, seed, fixture, generation/RNG,
 common choice-sequence digest, fault, and classification to match before detached summary metadata
