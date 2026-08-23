@@ -157,6 +157,15 @@ used. Norms use only `finite` or `overflow`; SQNR uses only `finite`, `positive_
 `negative_infinity`, or `undefined`, matching the existing metric API exactly. Top-k evidence
 stores exact token lists and integer overlap/same-rank counts, never only a rounded fraction.
 
+Metric pairing is fixed before collection. A same-engine entry uses its first retained run as the
+source/left vector and its second retained run as the candidate/right vector; every retained run
+still contributes to the distinct-output count. A pair arm first requires exact repeatability on
+each side, then uses the first retained run from the left subject and the first retained run from
+the right subject. SQNR orientation is always left/source to right/candidate. The bundle retains
+both source and residual norms, SQNR, each side's independently computed margin-to-flip, and top-k
+lists/counts with `k = min(5, vector length)`. No run pair, source orientation, or `k` may be chosen
+after observing values.
+
 Every empirical repetition contains two to 128 run IDs with one execution-context digest. The
 distinct-output count is derived from those IDs. Pair relations are derived from exact `RunId`
 equality and use only `exact_equal` or `different`; the artifact cannot say `equivalent`.
