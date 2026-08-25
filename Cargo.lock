@@ -259,10 +259,13 @@ dependencies = [
  "inferspec-ground-truth",
  "inferspec-normalize",
  "inferspec-oracles",
+ "inferspec-provenance",
+ "inferspec-reference-adapter",
  "inferspec-runner",
  "inferspec-schema",
  "rustix",
  "serde",
+ "serde_json",
  "tempfile",
 ]
 
