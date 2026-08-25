@@ -34,11 +34,86 @@ pub const MAX_TOTAL_TOKEN_IDS: usize = 524_288;
 pub const MAX_CALIBRATION_IDENTIFIER_BYTES: usize = 128;
 /// The maximum exact vector or token-list length.
 pub const MAX_VECTOR_LENGTH: usize = 4_096;
-/// The fixed empirical top-k roster cap.
-pub const MAX_TOP_K: usize = 5;
+/// The fixed empirical top-k roster cap, matching the accepted v0
+/// calibration decision's `1 <= k <= 4,096` bound.
+pub const MAX_TOP_K: usize = MAX_VECTOR_LENGTH;
 
 const MIN_REPETITIONS: usize = 2;
 const RNG_WIRE: &str = "rand_chacha::ChaCha8Rng@0.9.0";
+
+/// The fixed number of preregistered v0 calibration slots.
+pub const PREREGISTERED_ROSTER_V0_SLOTS: usize = 38;
+/// The number of same-engine repeatability slots (ordinals 0–11).
+const SAME_ENGINE_SLOTS: usize = 12;
+/// The number of same-compute-path pair slots (ordinals 12–23).
+const SAME_COMPUTE_PATH_SLOTS: usize = 12;
+/// The number of constructed exact-tie slots (ordinals 24–26).
+const EXACT_TIE_SLOTS: usize = 3;
+/// The number of constructed near-tie slots (ordinals 27–32).
+const NEAR_TIE_SLOTS: usize = 6;
+/// The number of clean cross-implementation slots (ordinals 33–37).
+const CLEAN_CROSS_SLOTS: usize = 5;
+/// The number of constructed mechanics slots that are never excludable
+/// (exact-tie and near-tie: ordinals 24–32).
+const CONSTRUCTED_MECHANICS_SLOTS: usize = EXACT_TIE_SLOTS + NEAR_TIE_SLOTS;
+/// The fixed repetition count for every empirical subject in the v0 roster.
+const ROSTER_REPETITIONS: usize = 3;
+/// The reviewed scalar reference adapter/evaluator identity bound to every
+/// same-engine and clean cross-implementation reference subject.
+const SCALAR_REFERENCE_ADAPTER_ID: &str =
+    "inferspec.reference.v0.scalar-f64-rne.libm-0.2.16-force-soft-floats";
+/// The stock Candle CPU/f32 adapter identity bound to the clean
+/// cross-implementation candidate subjects.
+const CANDLE_STOCK_ADAPTER_ID: &str = "inferspec.candle-0_11_0-stock-cpu.v1";
+
+/// The fixed same-engine seeds in roster order (ordinals 0–11).
+const SAME_ENGINE_SEEDS: [u64; SAME_ENGINE_SLOTS] =
+    [0, 1, 2, 3, 4, 5, 6, 7, 42, 123, 999, u64::MAX];
+
+/// The fixed clean cross-implementation seeds in roster order (ordinals 33–37).
+const CLEAN_CROSS_SEEDS: [u64; CLEAN_CROSS_SLOTS] = [0, 1, 2, 3, 4];
+
+/// The intended arm occupying each v0 roster ordinal, in order.
+const ROSTER_ARMS: [IntendedArm; PREREGISTERED_ROSTER_V0_SLOTS] = [
+    IntendedArm::SameEngineRepetition,
+    IntendedArm::SameEngineRepetition,
+    IntendedArm::SameEngineRepetition,
+    IntendedArm::SameEngineRepetition,
+    IntendedArm::SameEngineRepetition,
+    IntendedArm::SameEngineRepetition,
+    IntendedArm::SameEngineRepetition,
+    IntendedArm::SameEngineRepetition,
+    IntendedArm::SameEngineRepetition,
+    IntendedArm::SameEngineRepetition,
+    IntendedArm::SameEngineRepetition,
+    IntendedArm::SameEngineRepetition,
+    IntendedArm::SameComputePathControl,
+    IntendedArm::SameComputePathControl,
+    IntendedArm::SameComputePathControl,
+    IntendedArm::SameComputePathControl,
+    IntendedArm::SameComputePathControl,
+    IntendedArm::SameComputePathControl,
+    IntendedArm::SameComputePathControl,
+    IntendedArm::SameComputePathControl,
+    IntendedArm::SameComputePathControl,
+    IntendedArm::SameComputePathControl,
+    IntendedArm::SameComputePathControl,
+    IntendedArm::SameComputePathControl,
+    IntendedArm::ExactTieControl,
+    IntendedArm::ExactTieControl,
+    IntendedArm::ExactTieControl,
+    IntendedArm::ConstructedNearTieControl,
+    IntendedArm::ConstructedNearTieControl,
+    IntendedArm::ConstructedNearTieControl,
+    IntendedArm::ConstructedNearTieControl,
+    IntendedArm::ConstructedNearTieControl,
+    IntendedArm::ConstructedNearTieControl,
+    IntendedArm::CleanCrossImplementationControl,
+    IntendedArm::CleanCrossImplementationControl,
+    IntendedArm::CleanCrossImplementationControl,
+    IntendedArm::CleanCrossImplementationControl,
+    IntendedArm::CleanCrossImplementationControl,
+];
 
 /// Failure while parsing, constructing, or validating a calibration artifact.
 #[derive(Debug, Error)]
@@ -2155,12 +2230,21 @@ fn validate_near_tie(
         return Err(invalid("near-tie winner must be strictly above runner-up"));
     }
     for (index, value) in values.iter().enumerate() {
-        if index != winner_index
-            && value.value().partial_cmp(&winner) == Some(std::cmp::Ordering::Greater)
-        {
+        if index == winner_index {
+            continue;
+        }
+        // Equal maxima are an exact tie, not a near tie: the lower token ID
+        // must win there, so any other token equal to the winner rejects this
+        // near-tie record regardless of its index.
+        if value.value().partial_cmp(&winner) == Some(std::cmp::Ordering::Equal) {
+            return Err(invalid(
+                "near-tie vector has equal maxima and must be an exact tie, not a near tie",
+            ));
+        }
+        if value.value().partial_cmp(&winner) == Some(std::cmp::Ordering::Greater) {
             return Err(invalid("near-tie winner is not the actual top value"));
         }
-        if index != winner_index && index != runner_index {
+        if index != runner_index {
             match value.value().partial_cmp(&runner) {
                 Some(std::cmp::Ordering::Greater) => {
                     return Err(invalid("near-tie runner-up is not the actual second value"));
@@ -2537,5 +2621,472 @@ impl Serialize for ComparisonCalibrationSpec {
         let value: serde_json::Value =
             serde_json::from_slice(&bytes).map_err(serde::ser::Error::custom)?;
         value.serialize(serializer)
+    }
+}
+
+/// A validated view of a complete preregistered v0 calibration roster.
+///
+/// This wrapper is the only form a v0 collector and evidence-acceptance path
+/// may treat as the complete evidence record. It requires all
+/// [`PREREGISTERED_ROSTER_V0_SLOTS`] slots, in fixed arm order, with the exact
+/// seeds, repetition counts, constructed-control vectors, and profile bindings
+/// preregistered by the accepted W1.P decision. The generic
+/// [`ComparisonCalibrationSpec`] bound of 1–4,096 entries stays for the wire
+/// contract; only this view asserts roster completeness.
+///
+/// An exclusion binds its expected slot through its ordinal and intended arm,
+/// and the nine constructed mechanics slots (ordinals 24–32) are never
+/// excludable for infrastructure reasons.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreregisteredCalibrationRosterV0 {
+    spec: ComparisonCalibrationSpec,
+}
+
+impl PreregisteredCalibrationRosterV0 {
+    /// Validates that `spec` is exactly the preregistered v0 roster.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the entry count is not exactly
+    /// [`PREREGISTERED_ROSTER_V0_SLOTS`], any slot's arm does not match the
+    /// fixed roster order, an empirical slot's seed or repetition count is
+    /// wrong, a constructed-control slot's exact vector or winner/runner-up
+    /// is wrong, a clean cross-implementation slot's adapter/profile binding is
+    /// wrong, an exclusion's intended arm does not match its ordinal, or an
+    /// exclusion occupies a non-excludable constructed mechanics slot.
+    pub fn from_spec(spec: &ComparisonCalibrationSpec) -> Result<Self, ComparisonCalibrationError> {
+        validate_roster(spec)?;
+        Ok(Self { spec: spec.clone() })
+    }
+
+    /// Returns the underlying validated calibration artifact.
+    #[must_use]
+    pub fn spec(&self) -> &ComparisonCalibrationSpec {
+        &self.spec
+    }
+
+    /// Returns the domain-separated identity of the complete roster artifact.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the validated canonical artifact cannot canonicalize.
+    pub fn identity(&self) -> Result<ComparisonCalibrationId, ComparisonCalibrationError> {
+        self.spec.identity()
+    }
+}
+
+fn validate_roster(spec: &ComparisonCalibrationSpec) -> Result<(), ComparisonCalibrationError> {
+    let entries = spec.entries();
+    if entries.len() != PREREGISTERED_ROSTER_V0_SLOTS {
+        return Err(invalid(format!(
+            "preregistered v0 roster requires exactly {PREREGISTERED_ROSTER_V0_SLOTS} slots, got {}",
+            entries.len()
+        )));
+    }
+    for (ordinal, entry) in entries.iter().enumerate() {
+        validate_one_roster_entry(ordinal, entry)?;
+    }
+    Ok(())
+}
+
+fn validate_one_roster_entry(
+    ordinal: usize,
+    entry: &ComparisonCalibrationEntry,
+) -> Result<(), ComparisonCalibrationError> {
+    let expected_arm = ROSTER_ARMS[ordinal];
+    match &entry.inner {
+        ComparisonCalibrationEntryKind::Excluded { intended_arm, .. } => {
+            if is_constructed_mechanics_ordinal(ordinal) {
+                return Err(invalid(format!(
+                    "constructed mechanics slot {ordinal} is not excludable"
+                )));
+            }
+            if *intended_arm != expected_arm {
+                return Err(invalid(format!(
+                    "exclusion at ordinal {ordinal} names arm {intended_arm:?} but slot expects {expected_arm:?}"
+                )));
+            }
+        }
+        ComparisonCalibrationEntryKind::SameEngineRepetition {
+            workload, subject, ..
+        } => {
+            require_arm(
+                ordinal,
+                expected_arm,
+                IntendedArm::SameEngineRepetition,
+                "same_engine_repetition",
+            )?;
+            validate_same_engine_slot(ordinal, workload, subject)?;
+        }
+        ComparisonCalibrationEntryKind::SameComputePathControl {
+            workload,
+            left,
+            right,
+            ..
+        } => {
+            require_arm(
+                ordinal,
+                expected_arm,
+                IntendedArm::SameComputePathControl,
+                "same_compute_path_control",
+            )?;
+            validate_same_compute_path_slot(ordinal, workload, left, right)?;
+        }
+        ComparisonCalibrationEntryKind::ExactTieControl {
+            workload,
+            tied_token_ids,
+            winner_token_id,
+            evaluations,
+            ..
+        } => {
+            require_arm(
+                ordinal,
+                expected_arm,
+                IntendedArm::ExactTieControl,
+                "exact_tie_control",
+            )?;
+            validate_exact_tie_slot(
+                ordinal,
+                workload,
+                tied_token_ids,
+                *winner_token_id,
+                *evaluations,
+            )?;
+        }
+        ComparisonCalibrationEntryKind::ConstructedNearTieControl {
+            workload,
+            winner_token_id,
+            runner_up_token_id,
+            margin,
+            evaluations,
+            ..
+        } => {
+            require_arm(
+                ordinal,
+                expected_arm,
+                IntendedArm::ConstructedNearTieControl,
+                "constructed_near_tie_control",
+            )?;
+            validate_near_tie_slot(
+                ordinal,
+                workload,
+                *winner_token_id,
+                *runner_up_token_id,
+                *margin,
+                *evaluations,
+            )?;
+        }
+        ComparisonCalibrationEntryKind::CleanCrossImplementationControl {
+            workload,
+            left,
+            right,
+            ..
+        } => {
+            require_arm(
+                ordinal,
+                expected_arm,
+                IntendedArm::CleanCrossImplementationControl,
+                "clean_cross_implementation_control",
+            )?;
+            validate_clean_cross_slot(ordinal, workload, left, right)?;
+        }
+    }
+    Ok(())
+}
+
+fn require_arm(
+    ordinal: usize,
+    expected: IntendedArm,
+    actual: IntendedArm,
+    actual_name: &str,
+) -> Result<(), ComparisonCalibrationError> {
+    if expected != actual {
+        return Err(invalid(format!(
+            "roster slot {ordinal} must be {expected:?}, not {actual_name}"
+        )));
+    }
+    Ok(())
+}
+
+fn is_constructed_mechanics_ordinal(ordinal: usize) -> bool {
+    (SAME_ENGINE_SLOTS + SAME_COMPUTE_PATH_SLOTS
+        ..SAME_ENGINE_SLOTS + SAME_COMPUTE_PATH_SLOTS + CONSTRUCTED_MECHANICS_SLOTS)
+        .contains(&ordinal)
+}
+
+fn roster_seed(ordinal: usize) -> u64 {
+    if ordinal < SAME_ENGINE_SLOTS {
+        SAME_ENGINE_SEEDS[ordinal]
+    } else if ordinal < SAME_ENGINE_SLOTS + SAME_COMPUTE_PATH_SLOTS {
+        SAME_ENGINE_SEEDS[ordinal - SAME_ENGINE_SLOTS]
+    } else {
+        CLEAN_CROSS_SEEDS
+            [ordinal - SAME_ENGINE_SLOTS - SAME_COMPUTE_PATH_SLOTS - CONSTRUCTED_MECHANICS_SLOTS]
+    }
+}
+
+fn require_roster_seed(
+    ordinal: usize,
+    workload: &ComparisonWorkload,
+) -> Result<(), ComparisonCalibrationError> {
+    match workload.seed() {
+        Some(seed) if seed.value() == roster_seed(ordinal) => Ok(()),
+        _ => Err(invalid(format!(
+            "roster slot {ordinal} must bind seed {}",
+            roster_seed(ordinal)
+        ))),
+    }
+}
+
+fn require_roster_repetitions(
+    ordinal: usize,
+    subject: &ComparisonSubject,
+) -> Result<(), ComparisonCalibrationError> {
+    if subject.run_ids().len() != ROSTER_REPETITIONS {
+        return Err(invalid(format!(
+            "roster slot {ordinal} must retain {ROSTER_REPETITIONS} run IDs, got {}",
+            subject.run_ids().len()
+        )));
+    }
+    Ok(())
+}
+
+fn require_scalar_reference(
+    ordinal: usize,
+    subject: &ComparisonSubject,
+) -> Result<(), ComparisonCalibrationError> {
+    if subject.implementation_id() != SCALAR_REFERENCE_ADAPTER_ID {
+        return Err(invalid(format!(
+            "roster slot {ordinal} reference subject must be {SCALAR_REFERENCE_ADAPTER_ID}"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_same_engine_slot(
+    ordinal: usize,
+    workload: &ComparisonWorkload,
+    subject: &ComparisonSubject,
+) -> Result<(), ComparisonCalibrationError> {
+    require_roster_seed(ordinal, workload)?;
+    require_roster_repetitions(ordinal, subject)?;
+    require_scalar_reference(ordinal, subject)
+}
+
+fn validate_same_compute_path_slot(
+    ordinal: usize,
+    workload: &ComparisonWorkload,
+    left: &ComparisonSubject,
+    right: &ComparisonSubject,
+) -> Result<(), ComparisonCalibrationError> {
+    require_roster_seed(ordinal, workload)?;
+    require_roster_repetitions(ordinal, left)?;
+    require_roster_repetitions(ordinal, right)?;
+    if left.implementation_id() != right.implementation_id() {
+        return Err(invalid(format!(
+            "roster slot {ordinal} same-compute-path cells must share an implementation ID"
+        )));
+    }
+    require_scalar_reference(ordinal, left)?;
+    require_scalar_reference(ordinal, right)
+}
+
+fn validate_clean_cross_slot(
+    ordinal: usize,
+    workload: &ComparisonWorkload,
+    left: &ComparisonSubject,
+    right: &ComparisonSubject,
+) -> Result<(), ComparisonCalibrationError> {
+    require_roster_seed(ordinal, workload)?;
+    require_roster_repetitions(ordinal, left)?;
+    require_roster_repetitions(ordinal, right)?;
+    require_scalar_reference(ordinal, left)?;
+    if right.implementation_id() != CANDLE_STOCK_ADAPTER_ID {
+        return Err(invalid(format!(
+            "roster slot {ordinal} candidate subject must be {CANDLE_STOCK_ADAPTER_ID}"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_exact_tie_slot(
+    ordinal: usize,
+    workload: &ComparisonWorkload,
+    tied_token_ids: &[u32],
+    winner_token_id: u32,
+    evaluations: u32,
+) -> Result<(), ComparisonCalibrationError> {
+    if evaluations != 2 {
+        return Err(invalid(format!(
+            "roster slot {ordinal} exact-tie control must retain two evaluations"
+        )));
+    }
+    let expected = expected_exact_tie(ordinal)
+        .ok_or_else(|| invalid(format!("roster slot {ordinal} is not an exact-tie slot")))?;
+    let values = workload.values().ok_or_else(|| {
+        invalid(format!(
+            "roster slot {ordinal} exact-tie control must be constructed"
+        ))
+    })?;
+    if values.len() != expected.values.len()
+        || values
+            .iter()
+            .zip(expected.values.iter())
+            .any(|(actual, expected)| actual.bits() != expected.bits())
+    {
+        return Err(invalid(format!(
+            "roster slot {ordinal} exact-tie vector does not match the preregistered bits"
+        )));
+    }
+    if tied_token_ids != expected.tied_token_ids {
+        return Err(invalid(format!(
+            "roster slot {ordinal} exact-tie tied token IDs do not match the roster"
+        )));
+    }
+    if winner_token_id != expected.winner_token_id {
+        return Err(invalid(format!(
+            "roster slot {ordinal} exact-tie winner does not match the roster"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_near_tie_slot(
+    ordinal: usize,
+    workload: &ComparisonWorkload,
+    winner_token_id: u32,
+    runner_up_token_id: u32,
+    margin: ExactF64,
+    evaluations: u32,
+) -> Result<(), ComparisonCalibrationError> {
+    if evaluations != 2 {
+        return Err(invalid(format!(
+            "roster slot {ordinal} near-tie control must retain two evaluations"
+        )));
+    }
+    let expected = expected_near_tie(ordinal)
+        .ok_or_else(|| invalid(format!("roster slot {ordinal} is not a near-tie slot")))?;
+    let values = workload.values().ok_or_else(|| {
+        invalid(format!(
+            "roster slot {ordinal} near-tie control must be constructed"
+        ))
+    })?;
+    if values.len() != expected.values.len()
+        || values
+            .iter()
+            .zip(expected.values.iter())
+            .any(|(actual, expected)| actual.bits() != expected.bits())
+    {
+        return Err(invalid(format!(
+            "roster slot {ordinal} near-tie vector does not match the preregistered bits"
+        )));
+    }
+    if winner_token_id != expected.winner_token_id
+        || runner_up_token_id != expected.runner_up_token_id
+    {
+        return Err(invalid(format!(
+            "roster slot {ordinal} near-tie winner/runner-up does not match the roster"
+        )));
+    }
+    if margin != expected.margin {
+        return Err(invalid(format!(
+            "roster slot {ordinal} near-tie margin does not match the preregistered bits"
+        )));
+    }
+    Ok(())
+}
+
+/// The preregistered exact bits for one exact-tie slot.
+struct ExpectedExactTie {
+    values: Vec<ExactF64>,
+    tied_token_ids: Vec<u32>,
+    winner_token_id: u32,
+}
+
+/// The preregistered exact bits for one near-tie slot.
+struct ExpectedNearTie {
+    values: Vec<ExactF64>,
+    winner_token_id: u32,
+    runner_up_token_id: u32,
+    margin: ExactF64,
+}
+
+fn f64_bits(value: f64) -> ExactF64 {
+    // Construction is infallible for finite literal inputs.
+    ExactF64::from_f64(value).expect("finite literal")
+}
+
+fn expected_exact_tie(ordinal: usize) -> Option<ExpectedExactTie> {
+    let slot = ordinal.checked_sub(SAME_ENGINE_SLOTS + SAME_COMPUTE_PATH_SLOTS)?;
+    match slot {
+        0 => Some(ExpectedExactTie {
+            values: vec![f64_bits(1.0), f64_bits(1.0), f64_bits(1.0)],
+            tied_token_ids: vec![0, 1, 2],
+            winner_token_id: 0,
+        }),
+        1 => Some(ExpectedExactTie {
+            values: vec![f64_bits(2.0), f64_bits(0.0), f64_bits(2.0), f64_bits(1.0)],
+            tied_token_ids: vec![0, 2],
+            winner_token_id: 0,
+        }),
+        2 => Some(ExpectedExactTie {
+            values: vec![f64_bits(0.0), f64_bits(-0.0), f64_bits(-1.0)],
+            tied_token_ids: vec![0, 1],
+            winner_token_id: 0,
+        }),
+        _ => None,
+    }
+}
+
+fn expected_near_tie(ordinal: usize) -> Option<ExpectedNearTie> {
+    let slot =
+        ordinal.checked_sub(SAME_ENGINE_SLOTS + SAME_COMPUTE_PATH_SLOTS + EXACT_TIE_SLOTS)?;
+    // The 1-ULP-below, 4-ULP-below, and 256-ULP-below runner-up values for a
+    // top value of 1.0, then the same three gaps after swapping token IDs 0/1.
+    let one = f64_bits(1.0);
+    let one_below_1 = f64_bits(f64::from_bits(one.bits() - 1));
+    let one_below_4 = f64_bits(f64::from_bits(one.bits() - 4));
+    let one_below_256 = f64_bits(f64::from_bits(one.bits() - 256));
+    let zero = f64_bits(0.0);
+    let margin_of =
+        |runner: ExactF64| ExactF64::from_f64(1.0 - runner.value()).expect("finite margin");
+    match slot {
+        0 => Some(ExpectedNearTie {
+            values: vec![one, one_below_1, zero],
+            winner_token_id: 0,
+            runner_up_token_id: 1,
+            margin: margin_of(one_below_1),
+        }),
+        1 => Some(ExpectedNearTie {
+            values: vec![one, one_below_4, zero],
+            winner_token_id: 0,
+            runner_up_token_id: 1,
+            margin: margin_of(one_below_4),
+        }),
+        2 => Some(ExpectedNearTie {
+            values: vec![one, one_below_256, zero],
+            winner_token_id: 0,
+            runner_up_token_id: 1,
+            margin: margin_of(one_below_256),
+        }),
+        3 => Some(ExpectedNearTie {
+            values: vec![one_below_1, one, zero],
+            winner_token_id: 1,
+            runner_up_token_id: 0,
+            margin: margin_of(one_below_1),
+        }),
+        4 => Some(ExpectedNearTie {
+            values: vec![one_below_4, one, zero],
+            winner_token_id: 1,
+            runner_up_token_id: 0,
+            margin: margin_of(one_below_4),
+        }),
+        5 => Some(ExpectedNearTie {
+            values: vec![one_below_256, one, zero],
+            winner_token_id: 1,
+            runner_up_token_id: 0,
+            margin: margin_of(one_below_256),
+        }),
+        _ => None,
     }
 }
