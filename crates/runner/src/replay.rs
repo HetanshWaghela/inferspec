@@ -77,9 +77,14 @@ impl ReviewedAdapterAllowlist {
         if executable.profile_id().as_str() != REFERENCE_SCALAR_V0 {
             return None;
         }
-        let program = AdapterProgram::new(entry.executable.clone(), entry.arguments.iter())
-            .expect("allowlist entry is a valid program");
-        if program_executable(&program) != PathBuf::from(executable.as_str()) {
+        // The allowlist entry is assembled through `AdapterProgram::new` at
+        // construction, so rebuilding it is infallible by construction; if it
+        // ever fails, the executable is treated as not admitted.
+        let Ok(program) = AdapterProgram::new(entry.executable.clone(), entry.arguments.iter())
+        else {
+            return None;
+        };
+        if program_executable(&program) != std::path::Path::new(executable.as_str()) {
             return None;
         }
         Some(program)

@@ -898,13 +898,13 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::process::ExitCode;
 
-const CALIBRATION_USAGE: &str =
-    "usage: inferspec calibration-collect --output <PATH> [--adapter <PATH>]";
+const CALIBRATION_USAGE: &str = "usage: inferspec calibration-collect --output <PATH> --reference-adapter <PATH> [--candidate-adapter <PATH>]";
 
 /// Parsed options for the calibration collect command.
 struct CalibrationCollectOptions {
     output: PathBuf,
-    adapter: Option<PathBuf>,
+    reference_adapter: PathBuf,
+    candidate_adapter: Option<PathBuf>,
 }
 
 /// Runs the calibration collect command from parsed string arguments.
@@ -946,7 +946,8 @@ fn parse_calibration_collect_options(
     arguments: &[OsString],
 ) -> Result<CalibrationCollectOptions, ()> {
     let mut output = None::<PathBuf>;
-    let mut adapter = None::<PathBuf>;
+    let mut reference_adapter = None::<PathBuf>;
+    let mut candidate_adapter = None::<PathBuf>;
     let mut index = 0;
     while index < arguments.len() {
         let flag = arguments.get(index).ok_or(())?.to_str().ok_or(())?;
@@ -958,11 +959,17 @@ fn parse_calibration_collect_options(
                 }
                 output = Some(PathBuf::from(value));
             }
-            "--adapter" => {
-                if adapter.is_some() || value == OsStr::new("") {
+            "--reference-adapter" => {
+                if reference_adapter.is_some() || value == OsStr::new("") {
                     return Err(());
                 }
-                adapter = Some(PathBuf::from(value));
+                reference_adapter = Some(PathBuf::from(value));
+            }
+            "--candidate-adapter" => {
+                if candidate_adapter.is_some() || value == OsStr::new("") {
+                    return Err(());
+                }
+                candidate_adapter = Some(PathBuf::from(value));
             }
             _ => return Err(()),
         }
@@ -970,55 +977,168 @@ fn parse_calibration_collect_options(
     }
     Ok(CalibrationCollectOptions {
         output: output.ok_or(())?,
-        adapter,
+        reference_adapter: reference_adapter.ok_or(())?,
+        candidate_adapter,
     })
 }
 
 fn run_calibration_collect(
     options: &CalibrationCollectOptions,
 ) -> Result<CollectOutcome, CollectorError> {
-    use std::ffi::OsStr;
-    use std::path::Path;
     let profile_id = ProfileId::from_canonical_bytes(
         br#"{"profile_version":0,"schema":"inferspec.comparison-profile","schema_version":0}"#,
     )
     .map_err(|source| CollectorError::InvalidConfiguration(source.to_string()))?;
+    // The runner requires an absolute adapter executable path. Resolve the
+    // user-supplied paths (which may be relative to the working directory) to
+    // absolute paths and verify they exist before collection begins.
+    let reference_adapter = resolve_adapter_path(&options.reference_adapter)?;
+    let candidate_adapter = match &options.candidate_adapter {
+        Some(path) => Some(resolve_adapter_path(path)?),
+        None => None,
+    };
+    let provenance = RecordedProvenance::resolve().map_err(CollectorError::InvalidConfiguration)?;
     let collect_options = CollectCalibrationOptions {
         output: options.output.clone(),
         profile_id,
     };
-    // The real execution surface is WP-04. Until the reviewed adapter binary
-    // path is supplied and provenance prerequisites are resolved, the command
-    // refuses to collect rather than silently emitting an incomplete roster.
-    let adapter_path = options.adapter.as_deref().ok_or_else(|| {
-        CollectorError::InvalidConfiguration(
-            "the reviewed adapter binary path is required (real collection is WP-04)".to_owned(),
-        )
-    })?;
-    if !Path::new(adapter_path).exists() {
-        return Err(CollectorError::InvalidConfiguration(format!(
-            "adapter binary not found: {}",
-            adapter_path.display()
-        )));
-    }
-    let _ = OsStr::new("placeholder");
-    let mut executor = RealExecutor {
-        adapter: adapter_path.to_path_buf(),
-    };
+    let mut executor = RealExecutor::new(
+        reference_adapter,
+        candidate_adapter,
+        profile_id,
+        provenance.environment_digest,
+        provenance.dispatch_digest,
+    );
     collect_calibration(&mut executor, &collect_options)
 }
 
 /// The real (WP-04) execution surface driving the runner + adapter subprocess.
 ///
-/// WP-03 leaves the body minimal: it constructs the adapter program and runner
-/// but defers full provenance resolution to WP-04. The acceptance tests use a
-/// hermetic [`CalibrationExecutor`] double, not this type.
+/// This drives the proven end-to-end loop: seeded generation → fixture
+/// materialization → store publication → bounded runner execution → canonical
+/// normalization. The constructed mechanics controls do not spawn a subprocess;
+/// they carry the preregistered exact vector as the observed final-logit vector
+/// through [`NormalizedRun::for_constructed_control`].
 struct RealExecutor {
-    #[expect(
-        dead_code,
-        reason = "the adapter path is consumed by the WP-04 execution body"
-    )]
-    adapter: PathBuf,
+    /// Path to the reviewed scalar reference adapter binary.
+    reference_adapter: PathBuf,
+    /// Path to the candidate (Candle) adapter binary, when supplied. When
+    /// `None`, the five clean-cross slots (roster ordinals 33–37) are excluded
+    /// with [`ExclusionReason::UnavailableProvenance`], a valid typed
+    /// incomplete roster rather than a hard error.
+    candidate_adapter: Option<PathBuf>,
+    /// The comparison profile identity bound to every workload.
+    profile_id: ProfileId,
+    /// Recorded build/toolchain environment digest (see [`RecordedProvenance`]).
+    environment_digest: BlobDigest,
+    /// Recorded build/toolchain dispatch digest (see [`RecordedProvenance`]).
+    dispatch_digest: BlobDigest,
+    /// The bounded runner shared by every empirical execution.
+    runner: inferspec_runner::Runner,
+    /// The content-addressed fixture store, reused across empirical subjects.
+    store: inferspec_fixture::FixtureStore,
+    /// A scratch root holding the per-call materialization staging directories.
+    scratch: tempfile::TempDir,
+}
+
+impl RealExecutor {
+    /// Constructs the real executor from explicit adapter paths and recorded
+    /// provenance digests.
+    ///
+    /// `candidate_adapter` is optional: a roster that needs it but finds it
+    /// absent excludes only the affected slots with a typed
+    /// [`ExclusionReason::UnavailableProvenance`].
+    fn new(
+        reference_adapter: PathBuf,
+        candidate_adapter: Option<PathBuf>,
+        profile_id: ProfileId,
+        environment_digest: BlobDigest,
+        dispatch_digest: BlobDigest,
+    ) -> Self {
+        // Runner limits must accommodate the W2.4 generator's real fixtures,
+        // which span a range of model/scene sizes. The reference adapter emits
+        // the full v0 observation inventory (all 18 families across every
+        // evaluated position and layer), so the blob and temporary-area
+        // ceilings are sized generously above the largest generated fixture
+        // while remaining finite (the runner requires nonzero finite limits).
+        // The wall clock, stdout, stderr, and frame ceilings bound the control
+        // channels; the proven `normalization_contract.rs` 4 s/4 MiB policy is
+        // the floor for the tiny hand-authored fixture and is too small for the
+        // generated roster.
+        let limits = inferspec_runner::RunnerLimits::new(
+            std::time::Duration::from_secs(30),
+            4 * 1024 * 1024,
+            1024 * 1024,
+            16 * 1024 * 1024,
+            256 * 1024 * 1024,
+            256 * 1024 * 1024,
+        )
+        .expect("finite runner limits");
+        let scratch = tempfile::Builder::new()
+            .prefix("inferspec-calibration-")
+            .tempdir()
+            .expect("calibration scratch dir");
+        let store = inferspec_fixture::FixtureStore::new(scratch.path().join("fixtures"))
+            .expect("fixture store");
+        Self {
+            reference_adapter,
+            candidate_adapter,
+            profile_id,
+            environment_digest,
+            dispatch_digest,
+            runner: inferspec_runner::Runner::new(limits),
+            store,
+            scratch,
+        }
+    }
+
+    /// Resolves the adapter binary path for the given reviewed adapter identity.
+    ///
+    /// Returns `None` (mapped upstream to [`ExclusionReason::UnavailableProvenance`])
+    /// when the required binary was not supplied, rather than fabricating a path.
+    fn adapter_path(&self, adapter_id: &str) -> Option<&Path> {
+        match adapter_id {
+            inferspec_schema::SCALAR_REFERENCE_ADAPTER_ID => Some(&self.reference_adapter),
+            inferspec_schema::CANDLE_STOCK_ADAPTER_ID => self.candidate_adapter.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Materializes, publishes, opens, runs, and normalizes one empirical
+    /// repetition under `adapter_id` for `seed`.
+    fn run_one_empirical(
+        &self,
+        adapter: &inferspec_runner::AdapterProgram,
+        seed: u64,
+    ) -> Result<NormalizedRun, ExecutorError> {
+        let generated = inferspec_gen::Generator::new().generate(seed);
+        // Materialize into a per-call staging directory under the scratch root so
+        // concurrent/sequential seeds never collide.
+        let staging = self.scratch.path().join(format!("seed-{seed}"));
+        let sources =
+            inferspec_gen::materialize(&generated, &staging).map_err(materialize_to_executor)?;
+        let handle = self.store.publish(&sources).map_err(bundle_to_executor)?;
+        let bundle =
+            inferspec_fixture::FixtureBundle::open(handle.path()).map_err(bundle_to_executor)?;
+        let case = generated
+            .case_spec()
+            .map_err(|_| ExecutorError::FixtureChanged)?;
+        let transport = self
+            .runner
+            .execute(adapter, &bundle)
+            .map_err(run_failure_to_executor)?;
+        let normalizer = inferspec_normalize::Normalizer::new(
+            &bundle,
+            &case,
+            self.profile_id,
+            self.environment_digest,
+            self.dispatch_digest,
+        )
+        .map_err(|_| ExecutorError::Normalization)?;
+        normalizer
+            .normalize(&transport)
+            .map_err(|_| ExecutorError::Normalization)
+    }
 }
 
 impl CalibrationExecutor for RealExecutor {
@@ -1028,20 +1148,245 @@ impl CalibrationExecutor for RealExecutor {
         seed: u64,
         repetitions: usize,
     ) -> Result<Vec<NormalizedRun>, ExecutorError> {
-        // Real empirical execution (reference adapter subprocess, fixture
-        // materialization, normalization) is WP-04. Until then, refuse rather
-        // than fabricate evidence.
-        let _ = (adapter_id, seed, repetitions);
-        Err(ExecutorError::UnavailableProvenance)
+        let Some(adapter_path) = self.adapter_path(adapter_id) else {
+            // The required binary was not supplied. This is a typed
+            // unavailable-provenance exclusion, never a fabricated run.
+            return Err(ExecutorError::UnavailableProvenance);
+        };
+        let adapter = inferspec_runner::AdapterProgram::new(
+            adapter_path.to_path_buf(),
+            std::iter::empty::<&str>(),
+        )
+        .map_err(|_| ExecutorError::AdapterFailure)?;
+        let mut runs = Vec::with_capacity(repetitions);
+        for _ in 0..repetitions {
+            runs.push(self.run_one_empirical(&adapter, seed)?);
+        }
+        Ok(runs)
     }
 
     fn run_constructed(
         &mut self,
         values: &[ExactF64],
     ) -> Result<[NormalizedRun; 2], ExecutorError> {
-        let _ = values;
-        Err(ExecutorError::UnavailableProvenance)
+        // Constructed mechanics controls are not adapter outputs: the reference
+        // adapter computes logits from a model and cannot emit an arbitrary
+        // preregistered vector. The control carries the preregistered exact
+        // vector as the observed final-logit vector by construction (that is
+        // precisely what a control is). No subprocess; the RunId is real.
+        let workload = inferspec_schema::ComparisonWorkload::constructed(
+            "control.v0",
+            values.to_vec(),
+            self.profile_id,
+        )
+        .map_err(constructed_to_executor)?;
+        let run = NormalizedRun::for_constructed_control(
+            &workload,
+            self.profile_id,
+            self.environment_digest,
+            self.dispatch_digest,
+            inferspec_schema::SCALAR_REFERENCE_ADAPTER_ID,
+            &format!(
+                "{}.evaluator.v0",
+                inferspec_schema::SCALAR_REFERENCE_ADAPTER_ID
+            ),
+            inferspec_normalize::ExecutionContainment::ProcessGroup,
+        )
+        .map_err(|_| ExecutorError::Normalization)?;
+        // Two evaluations of the same deterministic control share one
+        // execution context (and one RunId); the schema explicitly permits
+        // repeated RunIds to represent exact repeated output.
+        Ok([run.clone(), run])
     }
+}
+
+/// Maps a [`inferspec_gen::MaterializeError`] to a typed [`ExecutorError`].
+///
+/// Materialization is a generation/provenance step; a failure here is an
+/// adapter-evidence failure (the fixture could not be staged for execution).
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the error is consumed by the match"
+)]
+fn materialize_to_executor(error: inferspec_gen::MaterializeError) -> ExecutorError {
+    let _ = error;
+    ExecutorError::AdapterFailure
+}
+
+/// Maps a [`inferspec_fixture::BundleError`] to a typed [`ExecutorError`].
+///
+/// A bundle publication/open failure is an adapter-evidence failure.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the error is consumed by the match"
+)]
+fn bundle_to_executor(error: inferspec_fixture::BundleError) -> ExecutorError {
+    let _ = error;
+    ExecutorError::AdapterFailure
+}
+
+/// Maps a constructed-workload construction error to a typed [`ExecutorError`].
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the error is consumed by the match"
+)]
+fn constructed_to_executor(error: inferspec_schema::ComparisonCalibrationError) -> ExecutorError {
+    let _ = error;
+    ExecutorError::AdapterFailure
+}
+
+/// Maps a runner [`inferspec_runner::RunFailure`] to a typed [`ExecutorError`].
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "the error is consumed by the match"
+)]
+fn run_failure_to_executor(error: inferspec_runner::RunFailure) -> ExecutorError {
+    match error {
+        inferspec_runner::RunFailure::Timeout => ExecutorError::Timeout,
+        inferspec_runner::RunFailure::TempLimit
+        | inferspec_runner::RunFailure::OutputLimit { .. } => ExecutorError::ResourceExhaustion,
+        inferspec_runner::RunFailure::Fixture => ExecutorError::FixtureChanged,
+        // Spawn, crash, malformed, partial, blob, cleanup, containment, adapter
+        // error, and temp failures are all adapter-evidence failures.
+        _ => ExecutorError::AdapterFailure,
+    }
+}
+
+/// The recorded build/toolchain provenance digests bound to every normalized
+/// run in this WP-04 collection.
+///
+/// `environment_digest` and `dispatch_digest` are the two opaque identity
+/// inputs to [`inferspec_normalize::Normalizer::new`]. Per the WP-04 plan, they
+/// must come from a **recorded** build/toolchain identity, not an invented
+/// constant. This resolves them from the source-controlled reviewed execution
+/// profile: the reviewed profile id, its reviewed generator identity (a
+/// content-addressed digest derived from `rust-toolchain.toml`-controlled
+/// reviewed machinery), and its ordered build lanes are all recorded,
+/// immutable, source-controlled values. The two digests are domain-separated
+/// so they are distinct and stable across collections.
+///
+/// This is a real recorded identity, not a fabricated attestation: it carries
+/// no claim of a local build match or execution authority. It records the
+/// reviewed identity the collection was bound to, which is exactly what the
+/// WP-04 transcript must record.
+pub(crate) struct RecordedProvenance {
+    pub(crate) environment_digest: BlobDigest,
+    pub(crate) dispatch_digest: BlobDigest,
+}
+
+impl RecordedProvenance {
+    /// Resolves the recorded provenance digests from the reviewed scalar
+    /// reference profile.
+    ///
+    /// # Errors
+    ///
+    /// Returns a string error if the reviewed profile registry is unavailable.
+    pub(crate) fn resolve() -> Result<Self, String> {
+        use inferspec_provenance::reviewed_profile;
+        let profile_id = inferspec_schema::ReviewedProfileId::parse("reference.scalar.v0")
+            .map_err(|source| format!("reviewed profile id: {source}"))?;
+        let profile = reviewed_profile(&profile_id)
+            .map_err(|source| format!("reviewed profile lookup: {source}"))?;
+        // Build a canonical record of the reviewed, source-controlled identity
+        // facts reachable from the profile: the profile id, the reviewed
+        // generator identity (kind/version/identity digest), and the ordered
+        // build lanes. Every field is recorded and immutable.
+        let generation = profile.generation_identity();
+        let record = RecordedIdentityRecord {
+            schema: "inferspec.calibration.provenance",
+            version: 0,
+            profile_id: profile.id().as_str(),
+            generation: RecordedGeneration {
+                kind: format!("{:?}", generation.kind),
+                version: generation.version,
+                identity: generation.identity.to_string(),
+            },
+            build_lanes: profile
+                .build_lanes()
+                .iter()
+                .map(|lane| format!("{lane:?}"))
+                .collect(),
+        };
+        let identity_bytes = inferspec_schema::canonical_json::to_vec(&record)
+            .map_err(|source| format!("provenance serialization: {source}"))?;
+        let base = BlobDigest::digest(&identity_bytes);
+        // Domain-separate into environment and dispatch digests so they are
+        // distinct and stable.
+        let environment_digest = BlobDigest::digest(
+            &[
+                b"inferspec.calibration.environment.v0".as_slice(),
+                base.as_bytes(),
+            ]
+            .concat(),
+        );
+        let dispatch_digest = BlobDigest::digest(
+            &[
+                b"inferspec.calibration.dispatch.v0".as_slice(),
+                base.as_bytes(),
+            ]
+            .concat(),
+        );
+        Ok(Self {
+            environment_digest,
+            dispatch_digest,
+        })
+    }
+
+    /// Returns the environment digest bound to the reviewed profile.
+    #[must_use]
+    pub(crate) const fn environment_digest(&self) -> BlobDigest {
+        self.environment_digest
+    }
+
+    /// Returns the dispatch digest bound to the reviewed profile.
+    #[must_use]
+    pub(crate) const fn dispatch_digest(&self) -> BlobDigest {
+        self.dispatch_digest
+    }
+}
+
+/// Canonical record of the reviewed identity facts a collection was bound to.
+///
+/// Serialized through [`inferspec_schema::canonical_json`] (strict RFC-8785)
+/// so the base digest is canonical and reproducible. Every field is a
+/// recorded, source-controlled value from the reviewed profile registry.
+#[derive(serde::Serialize)]
+struct RecordedIdentityRecord<'a> {
+    schema: &'a str,
+    version: u32,
+    profile_id: &'a str,
+    generation: RecordedGeneration,
+    build_lanes: Vec<String>,
+}
+
+/// The reviewed generator identity recorded in a collection's provenance.
+#[derive(serde::Serialize)]
+struct RecordedGeneration {
+    kind: String,
+    version: u32,
+    identity: String,
+}
+
+/// Resolves a user-supplied adapter path to an absolute, existing executable.
+///
+/// The runner rejects relative executable paths, so a relative path is
+/// joined to the current working directory. Existence is verified here so the
+/// command fails fast with a typed configuration error rather than per-slot.
+fn resolve_adapter_path(path: &Path) -> Result<PathBuf, CollectorError> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|source| CollectorError::InvalidConfiguration(source.to_string()))?
+            .join(path)
+    };
+    if !absolute.exists() {
+        return Err(CollectorError::InvalidConfiguration(format!(
+            "adapter binary not found: {}",
+            absolute.display()
+        )));
+    }
+    Ok(absolute)
 }
 
 fn exit_code_for(error: &CollectorError) -> CalibrationExitCode {
@@ -1655,5 +2000,123 @@ mod tests {
             std::fs::read(existing.join("leftover.canonical.json")).is_ok(),
             "existing artifact untouched"
         );
+    }
+
+    // -- WP-04 real-adapter collection (scalar-only path) ---------------------
+    //
+    // Drives the REAL `RealExecutor` against the built scalar reference
+    // adapter (the same binary the normalization contract uses), gated so it
+    // only runs when the dev-dependency binary is present. The scalar-only
+    // path supplies the reference adapter but no candidate adapter, so the
+    // five clean-cross slots (roster ordinals 33–37) are excluded with a typed
+    // `UnavailableProvenance` and the remaining 33 slots are collected. This is
+    // a valid typed incomplete roster, never a hard error.
+
+    /// Returns the path to the built scalar reference adapter binary, when the
+    /// dev-dependency built it. The reference adapter is a *dependency* binary
+    /// (not a bin target of this crate), so Cargo does not set a
+    /// `CARGO_BIN_EXE_inferspec-reference-adapter` variable here. Instead the
+    /// dev-dependency build places `inferspec-reference-adapter` in the shared
+    /// workspace `target/` directory, located relative to this crate's
+    /// `CARGO_MANIFEST_DIR`. Both the `debug` (test/dev) and `release` profiles
+    /// are probed. `None` when the binary is absent (the test is then skipped,
+    /// matching the gated `CARGO_BIN_EXE_*` convention used by
+    /// `normalization_contract.rs`).
+    fn reference_adapter_binary() -> Option<PathBuf> {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let target = manifest_dir.parent()?.parent()?.join("target");
+        for profile in ["debug", "release"] {
+            let candidate = target.join(profile).join("inferspec-reference-adapter");
+            if candidate.exists() {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn real_scalar_only_roster_collects_thirty_three_and_excludes_five_clean_cross() {
+        let Some(reference) = reference_adapter_binary() else {
+            eprintln!("skipped: reference adapter binary not built");
+            return;
+        };
+        assert!(
+            reference.exists(),
+            "reference adapter binary exists at {}",
+            reference.display()
+        );
+        let provenance = RecordedProvenance::resolve().expect("recorded provenance");
+        let mut executor = RealExecutor::new(
+            reference,
+            // No candidate adapter: the clean-cross slots are excluded with a
+            // typed UnavailableProvenance, not a hard error.
+            None,
+            test_profile_id(),
+            provenance.environment_digest,
+            provenance.dispatch_digest,
+        );
+        let out = tempdir("calib-real-scalar");
+        let outcome = collect_calibration(
+            &mut executor,
+            &CollectCalibrationOptions {
+                output: out.path().join("manifest"),
+                profile_id: test_profile_id(),
+            },
+        )
+        .expect("real scalar-only collection succeeds");
+        let spec =
+            ComparisonCalibrationSpec::from_canonical_json(&outcome.bytes).expect("reparsed");
+        assert_eq!(
+            spec.entries().len(),
+            inferspec_schema::PREREGISTERED_ROSTER_V0_SLOTS,
+            "exactly 38 slots"
+        );
+        PreregisteredCalibrationRosterV0::from_spec(&spec).expect("roster accepts the artifact");
+        // The five clean-cross slots (33–37) are excluded with UnavailableProvenance.
+        let excluded: Vec<_> = spec
+            .entries()
+            .iter()
+            .filter(|entry| entry.is_excluded())
+            .collect();
+        assert_eq!(
+            excluded.len(),
+            5,
+            "exactly the five clean-cross slots excluded"
+        );
+        for entry in &excluded {
+            assert_eq!(
+                entry.intended_arm(),
+                IntendedArm::CleanCrossImplementationControl,
+                "only clean-cross slots are excluded in the scalar-only path"
+            );
+            assert_eq!(
+                entry.exclusion_reason(),
+                Some(ExclusionReason::UnavailableProvenance),
+                "clean-cross exclusion is typed unavailable-provenance"
+            );
+        }
+        assert_eq!(
+            outcome.summary.excluded, 5,
+            "summary reports five excluded slots"
+        );
+        // Every non-clean-cross slot is collected (not excluded).
+        for ordinal in 0u64..24 {
+            let entry = spec
+                .entries()
+                .iter()
+                .find(|e| e.ordinal() == ordinal)
+                .expect("empirical slot present");
+            assert!(!entry.is_excluded(), "empirical slot {ordinal} collected");
+        }
+        for ordinal in 24u64..33 {
+            let entry = spec
+                .entries()
+                .iter()
+                .find(|e| e.ordinal() == ordinal)
+                .expect("constructed slot present");
+            assert!(!entry.is_excluded(), "constructed slot {ordinal} collected");
+        }
+        let written = std::fs::read(&outcome.path).expect("manifest file");
+        assert_eq!(written, outcome.bytes, "atomic write wrote canonical bytes");
     }
 }

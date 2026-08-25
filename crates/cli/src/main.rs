@@ -1,6 +1,7 @@
 //! `InferSpec` command-line entry point.
 
 mod calibration;
+mod replay;
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
@@ -64,6 +65,7 @@ fn main() -> ExitCode {
         Some(command) if command == OsStr::new("calibration-collect") => {
             calibration::run_calibration_collect_cli(&arguments[1..])
         }
+        Some(command) if command == OsStr::new("replay") => replay::run_replay_cli(&arguments[1..]),
         Some(_) => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
