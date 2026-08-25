@@ -16,9 +16,7 @@ use inferspec_protocol::{
 };
 use inferspec_runner::{ContainmentMechanism, RunSuccess};
 use inferspec_schema::canonical_json;
-use inferspec_schema::{
-    BlobDigest, CaseSpec, FixtureId, ModelSpec, ScenarioKind, ScenarioSpec,
-};
+use inferspec_schema::{BlobDigest, CaseSpec, FixtureId, ModelSpec, ScenarioKind, ScenarioSpec};
 use serde::Serialize;
 use thiserror::Error;
 

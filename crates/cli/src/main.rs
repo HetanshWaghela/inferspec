@@ -1,5 +1,7 @@
 //! `InferSpec` command-line entry point.
 
+mod calibration;
+
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -58,6 +60,9 @@ fn main() -> ExitCode {
         Some(command) if command == OsStr::new("ground-truth") => run_ground_truth(&arguments[1..]),
         Some(command) if command == OsStr::new("verify-ground-truth") => {
             run_verify_ground_truth(&arguments[1..])
+        }
+        Some(command) if command == OsStr::new("calibration-collect") => {
+            calibration::run_calibration_collect_cli(&arguments[1..])
         }
         Some(_) => {
             eprintln!("{USAGE}");

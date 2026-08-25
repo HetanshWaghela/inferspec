@@ -23,7 +23,7 @@ use std::error::Error;
 use std::fmt;
 
 use inferspec_normalize::{
-    ComparisonWorkload, ComparisonWorkloadId, ExecutionContextId, ExactF64, NormalizedRun,
+    ComparisonWorkload, ComparisonWorkloadId, ExactF64, ExecutionContextId, NormalizedRun,
     PairRelation, RunId,
 };
 

@@ -44,37 +44,37 @@ const RNG_WIRE: &str = "rand_chacha::ChaCha8Rng@0.9.0";
 /// The fixed number of preregistered v0 calibration slots.
 pub const PREREGISTERED_ROSTER_V0_SLOTS: usize = 38;
 /// The number of same-engine repeatability slots (ordinals 0–11).
-const SAME_ENGINE_SLOTS: usize = 12;
+pub const SAME_ENGINE_SLOTS: usize = 12;
 /// The number of same-compute-path pair slots (ordinals 12–23).
-const SAME_COMPUTE_PATH_SLOTS: usize = 12;
+pub const SAME_COMPUTE_PATH_SLOTS: usize = 12;
 /// The number of constructed exact-tie slots (ordinals 24–26).
-const EXACT_TIE_SLOTS: usize = 3;
+pub const EXACT_TIE_SLOTS: usize = 3;
 /// The number of constructed near-tie slots (ordinals 27–32).
-const NEAR_TIE_SLOTS: usize = 6;
+pub const NEAR_TIE_SLOTS: usize = 6;
 /// The number of clean cross-implementation slots (ordinals 33–37).
-const CLEAN_CROSS_SLOTS: usize = 5;
+pub const CLEAN_CROSS_SLOTS: usize = 5;
 /// The number of constructed mechanics slots that are never excludable
 /// (exact-tie and near-tie: ordinals 24–32).
-const CONSTRUCTED_MECHANICS_SLOTS: usize = EXACT_TIE_SLOTS + NEAR_TIE_SLOTS;
+pub const CONSTRUCTED_MECHANICS_SLOTS: usize = EXACT_TIE_SLOTS + NEAR_TIE_SLOTS;
 /// The fixed repetition count for every empirical subject in the v0 roster.
-const ROSTER_REPETITIONS: usize = 3;
+pub const ROSTER_REPETITIONS: usize = 3;
 /// The reviewed scalar reference adapter/evaluator identity bound to every
 /// same-engine and clean cross-implementation reference subject.
-const SCALAR_REFERENCE_ADAPTER_ID: &str =
+pub const SCALAR_REFERENCE_ADAPTER_ID: &str =
     "inferspec.reference.v0.scalar-f64-rne.libm-0.2.16-force-soft-floats";
 /// The stock Candle CPU/f32 adapter identity bound to the clean
 /// cross-implementation candidate subjects.
-const CANDLE_STOCK_ADAPTER_ID: &str = "inferspec.candle-0_11_0-stock-cpu.v1";
+pub const CANDLE_STOCK_ADAPTER_ID: &str = "inferspec.candle-0_11_0-stock-cpu.v1";
 
 /// The fixed same-engine seeds in roster order (ordinals 0–11).
-const SAME_ENGINE_SEEDS: [u64; SAME_ENGINE_SLOTS] =
+pub const SAME_ENGINE_SEEDS: [u64; SAME_ENGINE_SLOTS] =
     [0, 1, 2, 3, 4, 5, 6, 7, 42, 123, 999, u64::MAX];
 
 /// The fixed clean cross-implementation seeds in roster order (ordinals 33–37).
-const CLEAN_CROSS_SEEDS: [u64; CLEAN_CROSS_SLOTS] = [0, 1, 2, 3, 4];
+pub const CLEAN_CROSS_SEEDS: [u64; CLEAN_CROSS_SLOTS] = [0, 1, 2, 3, 4];
 
 /// The intended arm occupying each v0 roster ordinal, in order.
-const ROSTER_ARMS: [IntendedArm; PREREGISTERED_ROSTER_V0_SLOTS] = [
+pub const ROSTER_ARMS: [IntendedArm; PREREGISTERED_ROSTER_V0_SLOTS] = [
     IntendedArm::SameEngineRepetition,
     IntendedArm::SameEngineRepetition,
     IntendedArm::SameEngineRepetition,
@@ -1843,6 +1843,44 @@ impl ComparisonCalibrationEntry {
         }
     }
 
+    /// Reports whether this entry is an infrastructural exclusion.
+    #[must_use]
+    pub const fn is_excluded(&self) -> bool {
+        matches!(self.inner, ComparisonCalibrationEntryKind::Excluded { .. })
+    }
+
+    /// Returns the intended arm this entry occupies (the excluded arm for an
+    /// exclusion, the arm itself for a collected slot).
+    #[must_use]
+    pub const fn intended_arm(&self) -> IntendedArm {
+        match self.inner {
+            ComparisonCalibrationEntryKind::SameEngineRepetition { .. } => {
+                IntendedArm::SameEngineRepetition
+            }
+            ComparisonCalibrationEntryKind::SameComputePathControl { .. } => {
+                IntendedArm::SameComputePathControl
+            }
+            ComparisonCalibrationEntryKind::ExactTieControl { .. } => IntendedArm::ExactTieControl,
+            ComparisonCalibrationEntryKind::ConstructedNearTieControl { .. } => {
+                IntendedArm::ConstructedNearTieControl
+            }
+            ComparisonCalibrationEntryKind::CleanCrossImplementationControl { .. } => {
+                IntendedArm::CleanCrossImplementationControl
+            }
+            ComparisonCalibrationEntryKind::Excluded { intended_arm, .. } => intended_arm,
+        }
+    }
+
+    /// Returns the exclusion reason when this entry is an infrastructural
+    /// exclusion, or `None` for a collected slot.
+    #[must_use]
+    pub const fn exclusion_reason(&self) -> Option<ExclusionReason> {
+        match self.inner {
+            ComparisonCalibrationEntryKind::Excluded { reason, .. } => Some(reason),
+            _ => None,
+        }
+    }
+
     fn from_raw(raw: RawComparisonCalibrationEntry) -> Result<Self, ComparisonCalibrationError> {
         let kind = match raw {
             RawComparisonCalibrationEntry::SameEngineRepetition {
@@ -3088,5 +3126,183 @@ fn expected_near_tie(ordinal: usize) -> Option<ExpectedNearTie> {
             margin: margin_of(one_below_256),
         }),
         _ => None,
+    }
+}
+
+/// One preregistered v0 calibration slot's construction descriptor.
+///
+/// This is the single source of slot order and construction constants for the
+/// v0 collector. It carries exactly what the collector needs to resolve
+/// prerequisites, build or exclude the slot, and feed WP-02 derivation; it
+/// never carries a derived metric, relation, or verdict.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CalibrationRosterV0Slot {
+    ordinal: u64,
+    arm: IntendedArm,
+    kind: CalibrationRosterV0SlotKind,
+}
+
+/// The construction kind of one roster slot.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CalibrationRosterV0SlotKind {
+    /// An empirical same-engine subject: a seeded workload run `ROSTER_REPETITIONS`
+    /// times under one adapter identity.
+    SameEngine {
+        /// The full-range generation seed.
+        seed: u64,
+        /// The reviewed adapter identity.
+        adapter_id: &'static str,
+    },
+    /// An empirical same-compute-path pair: one seeded workload, two subjects
+    /// sharing the implementation identity, each run `ROSTER_REPETITIONS` times.
+    SameComputePath {
+        /// The full-range generation seed.
+        seed: u64,
+        /// The shared reviewed adapter identity.
+        adapter_id: &'static str,
+    },
+    /// A constructed exact-tie control: the exact vector, tied token IDs, and
+    /// deterministic lowest-ID winner. Run locally twice; never excludable.
+    ExactTie {
+        /// The exact finite binary64 control vector.
+        values: Vec<ExactF64>,
+        /// Every maximum token ID in ascending order.
+        tied_token_ids: Vec<u32>,
+        /// The deterministic lowest-ID winner.
+        winner_token_id: u32,
+    },
+    /// A constructed near-tie control: the exact vector, winner, runner-up,
+    /// and exact binary64 margin. Run locally twice; never excludable.
+    NearTie {
+        /// The exact finite binary64 control vector.
+        values: Vec<ExactF64>,
+        /// The deterministic lowest-ID winner.
+        winner_token_id: u32,
+        /// The deterministic runner-up token ID.
+        runner_up_token_id: u32,
+        /// The exact binary64 top-minus-runner-up margin.
+        margin: ExactF64,
+    },
+    /// A clean cross-implementation pair: a seeded workload, a reference
+    /// subject and a Candle candidate subject, each run `ROSTER_REPETITIONS`
+    /// times.
+    CleanCross {
+        /// The full-range generation seed.
+        seed: u64,
+        /// The reviewed reference adapter identity.
+        reference_adapter_id: &'static str,
+        /// The reviewed candidate adapter identity.
+        candidate_adapter_id: &'static str,
+    },
+}
+
+impl CalibrationRosterV0Slot {
+    /// Returns the slot ordinal (0-based, fixed by the roster).
+    #[must_use]
+    pub const fn ordinal(&self) -> u64 {
+        self.ordinal
+    }
+
+    /// Returns the intended arm for this slot.
+    #[must_use]
+    pub const fn arm(&self) -> IntendedArm {
+        self.arm
+    }
+
+    /// Returns the construction kind for this slot.
+    #[must_use]
+    pub fn kind(&self) -> &CalibrationRosterV0SlotKind {
+        &self.kind
+    }
+}
+
+/// The fixed, preregistered v0 calibration roster: the single source of slot
+/// order and construction constants.
+///
+/// Iterate [`Self::slots`] to build or exclude each of the 38 slots. The
+/// collector never invents a seed, vector, repetition count, adapter identity,
+/// or ordinal; every value comes from here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CalibrationRosterV0;
+
+impl CalibrationRosterV0 {
+    /// Returns the 38 slots in fixed roster order.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the internal roster table is inconsistent with
+    /// [`PREREGISTERED_ROSTER_V0_SLOTS`]; this is a static invariant of the
+    /// crate, never a runtime input.
+    #[must_use]
+    pub fn slots() -> Vec<CalibrationRosterV0Slot> {
+        let mut slots = Vec::with_capacity(PREREGISTERED_ROSTER_V0_SLOTS);
+        for (ordinal, &seed) in SAME_ENGINE_SEEDS.iter().enumerate() {
+            slots.push(CalibrationRosterV0Slot {
+                ordinal: ordinal as u64,
+                arm: IntendedArm::SameEngineRepetition,
+                kind: CalibrationRosterV0SlotKind::SameEngine {
+                    seed,
+                    adapter_id: SCALAR_REFERENCE_ADAPTER_ID,
+                },
+            });
+        }
+        for (slot, &seed) in SAME_ENGINE_SEEDS.iter().enumerate() {
+            let ordinal = SAME_ENGINE_SLOTS + slot;
+            slots.push(CalibrationRosterV0Slot {
+                ordinal: ordinal as u64,
+                arm: IntendedArm::SameComputePathControl,
+                kind: CalibrationRosterV0SlotKind::SameComputePath {
+                    seed,
+                    adapter_id: SCALAR_REFERENCE_ADAPTER_ID,
+                },
+            });
+        }
+        for ordinal in SAME_ENGINE_SLOTS + SAME_COMPUTE_PATH_SLOTS
+            ..SAME_ENGINE_SLOTS + SAME_COMPUTE_PATH_SLOTS + EXACT_TIE_SLOTS
+        {
+            let expected = expected_exact_tie(ordinal).expect("roster exact-tie slot");
+            slots.push(CalibrationRosterV0Slot {
+                ordinal: ordinal as u64,
+                arm: IntendedArm::ExactTieControl,
+                kind: CalibrationRosterV0SlotKind::ExactTie {
+                    values: expected.values,
+                    tied_token_ids: expected.tied_token_ids,
+                    winner_token_id: expected.winner_token_id,
+                },
+            });
+        }
+        for ordinal in SAME_ENGINE_SLOTS + SAME_COMPUTE_PATH_SLOTS + EXACT_TIE_SLOTS
+            ..SAME_ENGINE_SLOTS + SAME_COMPUTE_PATH_SLOTS + EXACT_TIE_SLOTS + NEAR_TIE_SLOTS
+        {
+            let expected = expected_near_tie(ordinal).expect("roster near-tie slot");
+            slots.push(CalibrationRosterV0Slot {
+                ordinal: ordinal as u64,
+                arm: IntendedArm::ConstructedNearTieControl,
+                kind: CalibrationRosterV0SlotKind::NearTie {
+                    values: expected.values,
+                    winner_token_id: expected.winner_token_id,
+                    runner_up_token_id: expected.runner_up_token_id,
+                    margin: expected.margin,
+                },
+            });
+        }
+        for (slot, &seed) in CLEAN_CROSS_SEEDS.iter().enumerate() {
+            let ordinal = SAME_ENGINE_SLOTS
+                + SAME_COMPUTE_PATH_SLOTS
+                + EXACT_TIE_SLOTS
+                + NEAR_TIE_SLOTS
+                + slot;
+            slots.push(CalibrationRosterV0Slot {
+                ordinal: ordinal as u64,
+                arm: IntendedArm::CleanCrossImplementationControl,
+                kind: CalibrationRosterV0SlotKind::CleanCross {
+                    seed,
+                    reference_adapter_id: SCALAR_REFERENCE_ADAPTER_ID,
+                    candidate_adapter_id: CANDLE_STOCK_ADAPTER_ID,
+                },
+            });
+        }
+        assert_eq!(slots.len(), PREREGISTERED_ROSTER_V0_SLOTS);
+        slots
     }
 }

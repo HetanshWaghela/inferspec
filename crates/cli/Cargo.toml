@@ -17,7 +17,13 @@ path = "src/main.rs"
 inferspec-ground-truth = { path = "../ground-truth", version = "=0.1.0" }
 inferspec-fixture = { path = "../fixture", version = "=0.1.0" }
 inferspec-gen = { path = "../gen", version = "=0.1.0" }
+inferspec-normalize = { path = "../normalize", version = "=0.1.0" }
+inferspec-oracles = { path = "../oracles", version = "=0.1.0" }
+inferspec-runner = { path = "../runner", version = "=0.1.0" }
 inferspec-schema = { path = "../schema", version = "=0.1.0" }
 rustix = { version = "=1.1.4", features = ["fs"] }
 serde = { version = "=1.0.228", features = ["derive"] }
 tempfile = "=3.27.0"
+
+[dev-dependencies]
+inferspec-normalize = { path = "../normalize", version = "=0.1.0", features = ["testing"] }

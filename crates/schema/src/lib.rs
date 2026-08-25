@@ -10,12 +10,13 @@ mod model;
 mod spec_version;
 
 pub use comparison_calibration::{
-    BuildIdentity, ComparisonCalibrationEntry, ComparisonCalibrationError,
-    ComparisonCalibrationSpec, ComparisonComputePath, ComparisonComputePathInput,
-    ComparisonIdentifier, ComparisonImplementationId, ComparisonMetrics, ComparisonSubject,
-    ComparisonWorkload, ExactF64, ExclusionReason, FullRangeU64, IntendedArm, MAX_TOP_K,
-    MarginMetric, NormMetric, PREREGISTERED_ROSTER_V0_SLOTS, PairRelation,
-    PreregisteredCalibrationRosterV0, SqnrMetric, TopKMetric, exact_vector_digest,
+    BuildIdentity, CalibrationRosterV0, CalibrationRosterV0Slot, CalibrationRosterV0SlotKind,
+    ComparisonCalibrationEntry, ComparisonCalibrationError, ComparisonCalibrationSpec,
+    ComparisonComputePath, ComparisonComputePathInput, ComparisonIdentifier,
+    ComparisonImplementationId, ComparisonMetrics, ComparisonSubject, ComparisonWorkload, ExactF64,
+    ExclusionReason, FullRangeU64, IntendedArm, MAX_TOP_K, MarginMetric, NormMetric,
+    PREREGISTERED_ROSTER_V0_SLOTS, PairRelation, PreregisteredCalibrationRosterV0,
+    ROSTER_REPETITIONS, SqnrMetric, TopKMetric, exact_vector_digest,
 };
 pub use execution_provenance::{
     AdvisoryKey, AdvisoryMetadata, AdvisoryValue, AffinityEnforcement, AffinityPolicy,
