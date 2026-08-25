@@ -186,6 +186,22 @@ impl FixtureStore {
         Ok(Self { root })
     }
 
+    /// Opens a previously published fixture by its content identity.
+    ///
+    /// Resolves the sharded path `<root>/<id[:2]>/<id>` and re-verifies the
+    /// bundle through [`FixtureBundle::open`]. A missing or corrupted fixture
+    /// is reported as a [`BundleError`]; no fixture is ever synthesized.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the fixture is absent or fails re-verification.
+    pub fn open_by_id(&self, fixture_id: &FixtureId) -> Result<FixtureBundle, BundleError> {
+        let encoded = fixture_id.to_string();
+        let shard = self.root.join(&encoded[..2]);
+        let destination = shard.join(&encoded);
+        FixtureBundle::open(&destination)
+    }
+
     /// Validates, writes, verifies, and atomically publishes a fixture.
     ///
     /// Existing content at the same identity is re-verified and reused. A
