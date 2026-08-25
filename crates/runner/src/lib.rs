@@ -27,6 +27,12 @@ use processkit::{
 };
 use thiserror::Error;
 
+mod replay;
+
+pub use replay::{
+    AllowlistMiss, ReviewedAdapterAllowlist, ReviewedExecutionFailure, execute_reviewed,
+};
+
 const HANDSHAKE_REQUEST: &str = "handshake";
 const EXECUTE_REQUEST: &str = "execute";
 const FIXTURE_DIRECTORY: &str = "fixture";
@@ -156,6 +162,18 @@ impl AdapterProgram {
     pub const fn with_cpu_thread_count(mut self, count: NonZeroUsize) -> Self {
         self.cpu_thread_count = Some(count);
         self
+    }
+
+    /// Returns the absolute executable path (crate-local).
+    #[must_use]
+    pub(crate) fn executable_path(&self) -> &std::path::Path {
+        &self.executable
+    }
+
+    /// Returns the argument vector (crate-local).
+    #[must_use]
+    pub(crate) fn arguments(&self) -> &[std::ffi::OsString] {
+        &self.arguments
     }
 }
 
