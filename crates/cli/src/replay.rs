@@ -21,8 +21,6 @@ use inferspec_schema::{
     ReplayRunCategory, ReviewedExecutableId, ReviewedProfileId, RunId, ScenarioSpec,
 };
 
-use crate::calibration::RecordedProvenance;
-
 /// Wall-clock ceiling for a replay run.
 const REPLAY_WALL_TIME: Duration = Duration::from_secs(60);
 /// Bounded output ceilings for a replay run.
@@ -45,7 +43,6 @@ struct ReplayOptions {
     store: PathBuf,
     fixture_id: FixtureId,
     reviewed_executable: ReviewedExecutableId,
-    executable_path: PathBuf,
 }
 
 /// Internal errors that abort the CLI with a nonzero exit code. Typed replay
@@ -141,7 +138,6 @@ fn parse_replay_options(arguments: &[OsString]) -> Result<ReplayOptions, ()> {
         store,
         fixture_id,
         reviewed_executable,
-        executable_path,
     })
 }
 
@@ -228,6 +224,20 @@ fn profile_identity() -> ProfileId {
         .expect("comparison profile record is canonical")
 }
 
+/// Resolves the canonical reviewed executable for `reference.scalar.v0` as
+/// the sibling `inferspec-reference-adapter` next to this CLI binary.
+///
+/// The allowlist records this canonical location so an operator-supplied
+/// `--reviewed-executable` that points elsewhere is reported as
+/// [`ReplayNoVerdict::ExecutableNotReviewed`].
+fn resolve_canonical_reviewed_executable() -> PathBuf {
+    let current = std::env::current_exe().expect("cli binary path is resolvable");
+    current
+        .parent()
+        .expect("cli binary has a parent directory")
+        .join("inferspec-reference-adapter")
+}
+
 /// Runs the allowlisted adapter over the admitted bundle and normalizes the
 /// captured run, mapping every failure to a closed no-verdict reason.
 fn run_reviewed(
@@ -237,7 +247,7 @@ fn run_reviewed(
     context: RepeatabilityContext,
 ) -> Result<ReplayResult, ReplayError> {
     let allowlist = ReviewedAdapterAllowlist::reference_scalar_v0(
-        options.executable_path.clone(),
+        resolve_canonical_reviewed_executable(),
         std::iter::empty::<&str>(),
     )
     .map_err(|_| ReplayError::ExecutableNotReviewed)?;
@@ -254,7 +264,8 @@ fn run_reviewed(
     );
 
     let case = case_spec(bundle)?;
-    let recorded = RecordedProvenance::resolve().map_err(ReplayError::RunnerInternal)?;
+    let recorded =
+        crate::calibration::RecordedProvenance::resolve().map_err(ReplayError::RunnerInternal)?;
     let normalizer = Normalizer::new(
         bundle,
         &case,
