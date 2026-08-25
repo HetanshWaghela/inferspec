@@ -1,6 +1,7 @@
 //! Versioned domain schemas and content identities for `InferSpec`.
 
 pub mod canonical_json;
+pub mod comparison_calibration;
 pub mod execution_provenance;
 pub mod fault_ground_truth;
 pub mod fault_ground_truth_campaign;
@@ -8,6 +9,13 @@ mod identity;
 mod model;
 mod spec_version;
 
+pub use comparison_calibration::{
+    BuildIdentity, ComparisonCalibrationEntry, ComparisonCalibrationError,
+    ComparisonCalibrationSpec, ComparisonComputePath, ComparisonComputePathInput,
+    ComparisonIdentifier, ComparisonImplementationId, ComparisonMetrics, ComparisonSubject,
+    ComparisonWorkload, ExactF64, ExclusionReason, FullRangeU64, IntendedArm, MAX_TOP_K,
+    MarginMetric, NormMetric, PairRelation, SqnrMetric, TopKMetric, exact_vector_digest,
+};
 pub use execution_provenance::{
     AdvisoryKey, AdvisoryMetadata, AdvisoryValue, AffinityEnforcement, AffinityPolicy,
     AttentionPath, AttentionRequirement, Backend, BatchUbatch, BuildFlagsPolicy,
@@ -30,7 +38,10 @@ pub use fault_ground_truth_campaign::{
     GroundTruthCampaignEntry, GroundTruthCampaignError, GroundTruthCampaignInstance,
     GroundTruthCampaignSpec,
 };
-pub use identity::{BlobDigest, FixtureId, IdParseError, ProfileId, RunId};
+pub use identity::{
+    BlobDigest, ComparisonCalibrationId, ComparisonComputePathId, ComparisonWorkloadId, FixtureId,
+    IdParseError, ProfileId, RunId,
+};
 pub use model::{
     CaseSpec, DenseLlamaGqaV0Input, ModelSpec, ScenarioKind, ScenarioSpec, TensorSpec,
     ValidationCode, ValidationError, ValidationErrors,
