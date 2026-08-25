@@ -7,16 +7,18 @@ pub mod fault_ground_truth;
 pub mod fault_ground_truth_campaign;
 mod identity;
 mod model;
+mod replay_result;
 mod spec_version;
 
 pub use comparison_calibration::{
-    BuildIdentity, CalibrationRosterV0, CalibrationRosterV0Slot, CalibrationRosterV0SlotKind,
-    ComparisonCalibrationEntry, ComparisonCalibrationError, ComparisonCalibrationSpec,
-    ComparisonComputePath, ComparisonComputePathInput, ComparisonIdentifier,
-    ComparisonImplementationId, ComparisonMetrics, ComparisonSubject, ComparisonWorkload, ExactF64,
-    ExclusionReason, FullRangeU64, IntendedArm, MAX_TOP_K, MarginMetric, NormMetric,
-    PREREGISTERED_ROSTER_V0_SLOTS, PairRelation, PreregisteredCalibrationRosterV0,
-    ROSTER_REPETITIONS, SqnrMetric, TopKMetric, exact_vector_digest,
+    BuildIdentity, CANDLE_STOCK_ADAPTER_ID, CalibrationRosterV0, CalibrationRosterV0Slot,
+    CalibrationRosterV0SlotKind, ComparisonCalibrationEntry, ComparisonCalibrationError,
+    ComparisonCalibrationSpec, ComparisonComputePath, ComparisonComputePathInput,
+    ComparisonIdentifier, ComparisonImplementationId, ComparisonMetrics, ComparisonSubject,
+    ComparisonWorkload, ExactF64, ExclusionReason, FullRangeU64, IntendedArm, MAX_TOP_K,
+    MarginMetric, NormMetric, PREREGISTERED_ROSTER_V0_SLOTS, PairRelation,
+    PreregisteredCalibrationRosterV0, ROSTER_REPETITIONS, SCALAR_REFERENCE_ADAPTER_ID, SqnrMetric,
+    TopKMetric, exact_vector_digest,
 };
 pub use execution_provenance::{
     AdvisoryKey, AdvisoryMetadata, AdvisoryValue, AffinityEnforcement, AffinityPolicy,
@@ -47,5 +49,10 @@ pub use identity::{
 pub use model::{
     CaseSpec, DenseLlamaGqaV0Input, ModelSpec, ScenarioKind, ScenarioSpec, TensorSpec,
     ValidationCode, ValidationError, ValidationErrors,
+};
+pub use replay_result::{
+    FixtureAdmissionCategory, RepeatabilityContext, ReplayNoVerdict, ReplayNormalizeCategory,
+    ReplayOutcome, ReplayResult, ReplayResultError, ReplayRunCategory, ReplaySuccess,
+    ReviewedExecutableId,
 };
 pub use spec_version::SPEC_VERSION;
