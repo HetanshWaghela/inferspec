@@ -8,6 +8,10 @@ publish.workspace = true
 
 [features]
 f09-test = ["dep:inferspec-reference-adapter"]
+# Exposes a `NormalizedRun` test constructor so downstream crates can unit-test
+# pure derivation logic against in-memory normalized observations without
+# driving the real fixture/runner I/O pipeline. Never enabled in production.
+testing = []
 
 [lints]
 workspace = true

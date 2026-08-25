@@ -1,5 +1,6 @@
 //! Scientific comparison oracles for `InferSpec`.
 
+pub mod calibration;
 pub mod metrics;
 
 use std::cmp::Ordering;
@@ -14,6 +15,12 @@ use inferspec_normalize::{
 pub use metrics::{
     MarginToFlip, MarginValue, MetricError, MetricSide, Norm, SqnrMeasurement, SqnrValue,
     TopKRankAgreement, margin_to_flip, sqnr, top_k_rank_agreement,
+};
+
+pub use calibration::{
+    CalibrationDerivationError, DerivedExactTieControl, DerivedNearTieControl, DerivedPairEvidence,
+    DerivedSameEngineEvidence, V0_TOP_K, derive_exact_tie_control, derive_near_tie_control,
+    derive_pair_evidence, derive_same_engine_evidence,
 };
 
 const PROFILE_SCHEMA: &str = "inferspec.comparison-profile";
