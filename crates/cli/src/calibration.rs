@@ -1157,7 +1157,16 @@ impl CalibrationExecutor for RealExecutor {
             adapter_path.to_path_buf(),
             std::iter::empty::<&str>(),
         )
-        .map_err(|_| ExecutorError::AdapterFailure)?;
+        .map_err(|_| ExecutorError::AdapterFailure)?
+        // Fix the CPU thread-pool controls to a deterministic single thread. The
+        // stock Candle adapter's `verify_thread_controls` requires
+        // `RAYON_NUM_THREADS=1` AND `CANDLE_NUM_THREADS=1` (the runner clears the
+        // parent environment, so these must be supplied, not inherited). The
+        // scalar reference adapter is single-threaded and accepts this. This is
+        // the deterministic resource policy the campaign manifest's
+        // `ResourcePolicy.cpu_thread_count` pins; without it the Candle adapter
+        // fails its environment check (typed `Environment` -> `adapter_failure`).
+        .with_cpu_thread_count(std::num::NonZeroUsize::new(1).expect("1 is nonzero"));
         let mut runs = Vec::with_capacity(repetitions);
         for _ in 0..repetitions {
             runs.push(self.run_one_empirical(&adapter, seed)?);

@@ -532,7 +532,18 @@ impl Generator {
             query_head_count: query_heads,
             kv_head_count: kv_heads,
             intermediate_size: intermediate,
-            rms_norm_epsilon: 1e-5,
+            // f32-exact RMSNorm epsilon. The stock Candle adapter requires
+            // `rms_norm_epsilon` and `rope_theta` to satisfy exact `f64 -> f32
+            // -> f64` round-trip equality (Candle narrows both to f32 in its CPU
+            // kernels; a non-exact value would be silently rounded, corrupting
+            // cross-engine comparison). See decisions/candle-stock-spike.md
+            // §"Both `rope_theta` and `rms_norm_epsilon` must satisfy exact
+            // `f64 -> f32 -> f64` round-trip equality." `2f64.powi(-10)` =
+            // 0.0009765625 is a canonical finite binary64 value (per
+            // decisions/v0-mathematical-profile.md R10) that is also exactly
+            // representable in binary32, so both the f64 reference evaluator
+            // and the f32 Candle engine accept it without narrowing.
+            rms_norm_epsilon: 2f64.powi(-10),
             rope_theta: 10_000.0,
             tied_embeddings: tied,
         };

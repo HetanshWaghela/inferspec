@@ -138,17 +138,19 @@ This record accepts the WP-04 evidence and confirms the F-10 policy disposition.
 
 It does **not** unblock:
 
-- **WP-05 / W3.0 clean pair** — the two adapters are named (scalar reference
-  `reference.scalar.v0` + stock Candle `candle.apple-aarch64.v0`) and the denominator is fixed
-  (5 clean-cross slots, seeds 0–4), but the Candle adapter is unbuildable, so the pair is named but
-  unexecuted. This remains a separate provenance/build decision (fix Candle's aarch64 fullfp16
-  build or admit an alternative candidate).
+- **WP-05 / W3.0 clean pair (acceptance)** — the pair is now **executable** (see
+  [`f10-keystone-unbuild-recorded-divergence-v0.md`](f10-keystone-unbuild-recorded-divergence-v0.md):
+  both adapters build and the 5 clean-cross slots record `relation: different`). Full
+  *acceptance* of the pair still requires fixing the stubbed build/closure-identity capture
+  (unblock record §4) so §4 item 1 is fully satisfied. The pair is no longer blocked on
+  buildability; it is blocked on real per-adapter provenance.
 - **W4.0 reduction target** — a separate decision (select a seeded-fault reduction target whose
   failure survives the stock observation path). Under the unavailable policy, "survives the stock
   observation path" can only mean "produces a different exact `RunId` from the stock" (the only
   available relation); a near-tie-resolved divergence is not available. W4.0 may proceed against
-  the exact-equality relation but remains its own decision.
-- **WP-09** — requires WP-05 (a buildable second engine) and WP-07.
+  the exact-equality relation and now has a real divergent candidate to test against, but remains
+  its own decision.
+- **WP-09** — requires WP-05 (a buildable second engine with real provenance) and WP-07.
 - **WP-10 real predicate / WP-11 / WP-12** — transitively blocked on W4.0.
 
 ## 8. Revisit trigger
@@ -157,6 +159,16 @@ Revisit this record when a buildable second engine produces recorded cross-engin
 the clean-cross-implementation arms, or when a separately reviewed sandbox authorizes a broader
 artifact source. A convenient second engine is not a revisit trigger by itself; the divergence
 data is.
+
+**Revisit occurred 2026-08-27** — see [`f10-keystone-unbuild-recorded-divergence-v0.md`](f10-keystone-unbuild-recorded-divergence-v0.md).
+The Candle stock CPU/f32 adapter is now buildable on aarch64 (accepted build exception) and
+records `relation: different` on all five clean-cross slots (33–37, seeds 0–4), with real
+per-adapter run-ids and finite descriptive metrics. The divergence data (§4 item 2) is satisfied.
+The build/closure-identity capture (§4 item 1) is only **partially** satisfied: the executor
+still stubs `build.digest` and `execution_context_digest` with constant placeholders (tracked
+defect in the unblock record §4). A threshold-bearing successor still needs item 1 fully
+satisfied (real per-adapter build/closure identities) plus item 3 (a separately accepted frozen
+cross-engine comparability identity).
 
 ## 9. Evidence basis
 
