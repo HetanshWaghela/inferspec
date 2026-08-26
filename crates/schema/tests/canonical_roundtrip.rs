@@ -28,15 +28,17 @@ use std::str::FromStr;
 
 use inferspec_schema::canonical_json::{self, CanonicalJsonError};
 use inferspec_schema::{
-    AttentionSelfOnlyMaskFault, BlobDigest, BuildIdentity, CANDLE_STOCK_ADAPTER_ID,
-    ComparisonCalibrationEntry, ComparisonCalibrationSpec, ComparisonComputePath,
-    ComparisonComputePathInput, ComparisonMetrics, ComparisonSubject, ComparisonWorkload,
-    EarliestObservable, ExactF64, ExclusionReason, ExecutionProvenance, FixtureId, FullRangeU64,
-    GenerationIdentity, GeneratorKind, GroundTruthCampaignEntry, GroundTruthCampaignSpec,
-    GroundTruthSpec, InstanceClassification, KvKeyPositionAdvanceFault,
-    MlpOutputContributionOmissionFault, NormMetric, PreregisteredCalibrationRosterV0, ProfileId,
-    ReplayNoVerdict, ReplayResult, RopePositionFault, RunId, SCALAR_REFERENCE_ADAPTER_ID,
-    SqnrMetric, TopKMetric, WeightTranspositionFault,
+    AttentionSelfOnlyMaskFault, BlobDigest, BuildIdentity, CANDLE_STOCK_ADAPTER_ID, CampaignEntry,
+    CampaignFullRangeU64, CampaignManifest, ComparisonCalibrationEntry, ComparisonCalibrationSpec,
+    ComparisonComputePath, ComparisonComputePathInput, ComparisonMetrics, ComparisonResult,
+    ComparisonResultBinding, ComparisonSubject, ComparisonWorkload, DenominatorRules,
+    EarliestObservable, ExactF64, ExclusionReason, ExecutionProvenance, FaultAssignment, FixtureId,
+    FullRangeU64, GenerationIdentity, GeneratorKind, GroundTruthCampaignEntry,
+    GroundTruthCampaignSpec, GroundTruthSpec, InstanceClassification, KvKeyPositionAdvanceFault,
+    MlpOutputContributionOmissionFault, NormMetric, PredicateVersionTag,
+    PreregisteredCalibrationRosterV0, ProfileId, ReplayNoVerdict, ReplayResult, ResourcePolicy,
+    RopePositionFault, RunId, SCALAR_REFERENCE_ADAPTER_ID, SqnrMetric, TopKMetric,
+    UnavailableComparisonPolicy, WeightTranspositionFault,
 };
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -626,6 +628,141 @@ fn replay_result_strategy() -> impl Strategy<Value = ReplayResult> {
     ]
 }
 
+// ---------------------------------------------------------------------------
+// ComparisonResult strategies (WP-07).
+// ---------------------------------------------------------------------------
+
+/// The frozen v0 comparison-profile identity, used as the pinned profile on
+/// every comparison-result binding.
+fn frozen_v0_profile_id() -> ProfileId {
+    ProfileId::from_canonical_bytes(inferspec_schema::FROZEN_V0_COMPARISON_PROFILE_BYTES).unwrap()
+}
+
+fn comparison_result_binding_strategy() -> impl Strategy<Value = ComparisonResultBinding> {
+    // Reuse the workload-id shape so bindings are content-distinct.
+    "[A-Za-z0-9_-]{1,40}".prop_map(|label| {
+        let bytes = canonical_json::to_vec(&json!(label)).unwrap();
+        let workload_id =
+            inferspec_schema::ComparisonWorkloadId::from_canonical_bytes(&bytes).unwrap();
+        ComparisonResultBinding::new(workload_id, frozen_v0_profile_id())
+    })
+}
+
+fn excluded_exact_tie_strategy() -> impl Strategy<Value = inferspec_schema::ExcludedExactTie> {
+    use inferspec_schema::{ExactTieSide, ExcludedExactTie};
+    // A strictly increasing token-ID list of length 2..=8, with the winner
+    // being the first (lowest) element.
+    prop::collection::vec(any::<u32>().prop_map(|v| v % 1024), 2..=8)
+        .prop_map(|mut ids| {
+            ids.sort_unstable();
+            ids.dedup();
+            ids
+        })
+        .prop_filter("need at least two distinct ids after dedup", |ids| {
+            ids.len() >= 2
+        })
+        .prop_map(|ids| {
+            let side = if ids.len() % 2 == 0 {
+                ExactTieSide::Reference
+            } else {
+                ExactTieSide::Candidate
+            };
+            ExcludedExactTie::new(side, ids[0], ids).unwrap()
+        })
+}
+
+fn comparison_result_strategy() -> impl Strategy<Value = ComparisonResult> {
+    // Only production-reachable outcomes are generated: the verdict-bearing
+    // shapes require an `AcceptedPolicyId` with no public constructor and so
+    // cannot be constructed here.
+    prop_oneof![
+        (
+            comparison_result_binding_strategy(),
+            excluded_exact_tie_strategy()
+        )
+            .prop_map(|(binding, tie)| {
+                ComparisonResult::excluded_exact_tie(binding, tie).unwrap()
+            }),
+        comparison_result_binding_strategy().prop_map(|binding| {
+            ComparisonResult::policy_unavailable(binding, UnavailableComparisonPolicy::NearTie)
+        }),
+        comparison_result_binding_strategy().prop_map(|binding| {
+            ComparisonResult::policy_unavailable(
+                binding,
+                UnavailableComparisonPolicy::NumericComparison,
+            )
+        }),
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// CampaignManifest strategies (WP-07).
+// ---------------------------------------------------------------------------
+
+fn campaign_manifest_strategy() -> impl Strategy<Value = CampaignManifest> {
+    // One shared generation identity for the campaign and every entry.
+    digest_strategy().prop_flat_map(|generation_identity| {
+        prop::collection::vec(1u8..=9, 1..=4).prop_map(move |seeds| {
+            let generation = GenerationIdentity {
+                kind: GeneratorKind::SeededChoiceSequence,
+                version: 0,
+                identity: generation_identity,
+            };
+            let entries: Vec<CampaignEntry> = seeds
+                .iter()
+                .enumerate()
+                .map(|(ordinal, n)| {
+                    let ordinal_byte = u8::try_from(ordinal).unwrap_or(255);
+                    CampaignEntry::new(
+                        ordinal as u64,
+                        CampaignFullRangeU64::new(ordinal as u64),
+                        generation.clone(),
+                        inferspec_schema::ComparisonWorkloadId::from_canonical_bytes(
+                            &canonical_json::to_vec(&json!(format!("w{ordinal}-{n}"))).unwrap(),
+                        )
+                        .unwrap(),
+                        inferspec_schema::FixtureId::from_canonical_bytes(
+                            &canonical_json::to_vec(&json!(format!("f{ordinal}-{n}"))).unwrap(),
+                        )
+                        .unwrap(),
+                        BlobDigest::digest(&[*n, ordinal_byte]),
+                        BlobDigest::digest(&[n.wrapping_add(1), ordinal_byte]),
+                        inferspec_schema::AdapterBuildExecutionId::new(
+                            "inferspec.reference.v0",
+                            "scalar-f64-rne",
+                            "libm-0.2.16",
+                            BuildIdentity::recorded(BlobDigest::digest(&[*n, ordinal_byte])),
+                            BlobDigest::digest(&[*n, ordinal_byte]),
+                        )
+                        .unwrap(),
+                        inferspec_schema::ComparisonComputePathId::from_canonical_bytes(
+                            &canonical_json::to_vec(&json!(format!("p{ordinal}-{n}"))).unwrap(),
+                        )
+                        .unwrap(),
+                        FaultAssignment::CleanControl,
+                        None,
+                        ResourcePolicy::new(
+                            4_000_000, 131_072, 32_768, 32_768, 4_194_304, 4_194_304, 1, true,
+                        )
+                        .unwrap(),
+                        PredicateVersionTag::new("predicate.v0").unwrap(),
+                    )
+                    .unwrap()
+                })
+                .collect();
+            let count = entries.len() as u64;
+            let denominator = DenominatorRules::new(count, 0, count - 1).unwrap();
+            CampaignManifest::new(
+                generation,
+                PredicateVersionTag::new("predicate.v0").unwrap(),
+                denominator,
+                entries,
+            )
+            .unwrap()
+        })
+    })
+}
+
 /// A small 1..=3-slot calibration spec mixing same-engine empirical entries
 /// with constructed exact-tie controls. Slot inputs are randomly generated and
 /// ordinals are assigned positionally so the spec validates.
@@ -948,6 +1085,77 @@ proptest! {
             canonical_json::from_slice::<ReplayResult>(duplicate_key),
             Err(CanonicalJsonError::DuplicateKey(_))
         ));
+    }
+
+    // ----- ComparisonResult (WP-07) ---------------------------------------
+
+    #[test]
+    fn comparison_result_canonical_round_trip_preserves_identity(
+        result in comparison_result_strategy()
+    ) {
+        let first = canonical_json::to_vec(&result).unwrap();
+        let decoded: ComparisonResult = canonical_json::from_slice(&first).unwrap();
+        let second = canonical_json::to_vec(&decoded).unwrap();
+        // (a) idempotent canonicalization via the strict canonical path.
+        prop_assert_eq!(&first, &second);
+        // (b) the carrier's own parser path round-trips.
+        let carrier = result.to_canonical_json().unwrap();
+        let via_carrier = ComparisonResult::from_canonical_json(&carrier).unwrap();
+        prop_assert_eq!(&via_carrier, &result);
+        let via_carrier_strict = ComparisonResult::from_canonical_json(&first).unwrap();
+        prop_assert_eq!(&via_carrier_strict, &result);
+        // (c) semantic equality.
+        prop_assert_eq!(&decoded, &result);
+        // (d) unknown fields are rejected by the closed carrier.
+        let mut with_unknown = serde_json::from_slice::<Value>(&first).unwrap();
+        with_unknown["threshold"] = json!(1e-9);
+        prop_assert!(ComparisonResult::from_canonical_json(
+            &canonical_json::to_vec(&with_unknown).unwrap()
+        ).is_err());
+        // The carrier exposes no verdict/threshold language on the wire.
+        let text = String::from_utf8(first.clone()).unwrap();
+        for forbidden in ["threshold", "tolerance", "\"pass\"", "\"fail\"", "equivalent"] {
+            prop_assert!(!text.contains(forbidden), "carrier leaked {forbidden}");
+        }
+    }
+
+    // ----- CampaignManifest (WP-07) ----------------------------------------
+
+    #[test]
+    fn campaign_manifest_canonical_round_trip_preserves_identity(
+        manifest in campaign_manifest_strategy()
+    ) {
+        let first = manifest.canonical_json().unwrap();
+        let decoded = CampaignManifest::from_canonical_json(&first).unwrap();
+        let second = decoded.canonical_json().unwrap();
+        // (a) idempotent canonicalization.
+        prop_assert_eq!(&first, &second);
+        // (b) the manifest identity is stable across round-trip.
+        prop_assert_eq!(manifest.identity(), decoded.identity());
+        // (c) semantic equality.
+        prop_assert_eq!(&decoded, &manifest);
+        // (d) the pinned profile identity is the frozen v0 constant.
+        prop_assert_eq!(
+            manifest.profile_id().to_string(),
+            "66ee0a33182b91cd05bb947f57c93e00afdc8763837845d398015d7710639a9c"
+        );
+        // (e) the entry count equals the denominator's expected slot count.
+        prop_assert_eq!(
+            manifest.entries().len() as u64,
+            manifest.denominator().expected_slot_count()
+        );
+        // (f) unknown fields are rejected.
+        let mut with_unknown = serde_json::from_slice::<Value>(&first).unwrap();
+        with_unknown["tolerance"] = json!(1e-12);
+        prop_assert!(CampaignManifest::from_canonical_json(
+            &canonical_json::to_vec(&with_unknown).unwrap()
+        ).is_err());
+        // (g) a tampered identity is rejected.
+        let mut tampered = serde_json::from_slice::<Value>(&first).unwrap();
+        tampered["identity"] = json!("f".repeat(64));
+        prop_assert!(CampaignManifest::from_canonical_json(
+            &canonical_json::to_vec(&tampered).unwrap()
+        ).is_err());
     }
 }
 
