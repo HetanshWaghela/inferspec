@@ -8,3 +8,14 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+inferspec-gen = { path = "../gen", version = "=0.1.0" }
+inferspec-schema = { path = "../schema", version = "=0.1.0" }
+
+[dev-dependencies]
+# proptest is intentionally NOT a hard dependency: the hermetic test suite uses
+# deterministic synthetic predicates, not random property generation, so the
+# reducer's correctness is proven without a proptest toolchain coupling.
+inferspec-gen = { path = "../gen", version = "=0.1.0" }
+inferspec-schema = { path = "../schema", version = "=0.1.0" }
