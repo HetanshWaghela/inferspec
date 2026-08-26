@@ -1174,30 +1174,56 @@ impl CalibrationExecutor for RealExecutor {
         // preregistered vector. The control carries the preregistered exact
         // vector as the observed final-logit vector by construction (that is
         // precisely what a control is). No subprocess; the RunId is real.
-        let workload = inferspec_schema::ComparisonWorkload::constructed(
-            "control.v0",
-            values.to_vec(),
-            self.profile_id,
-        )
-        .map_err(constructed_to_executor)?;
-        let run = NormalizedRun::for_constructed_control(
-            &workload,
+        constructed_control_runs(
             self.profile_id,
             self.environment_digest,
             self.dispatch_digest,
-            inferspec_schema::SCALAR_REFERENCE_ADAPTER_ID,
-            &format!(
-                "{}.evaluator.v0",
-                inferspec_schema::SCALAR_REFERENCE_ADAPTER_ID
-            ),
-            inferspec_normalize::ExecutionContainment::ProcessGroup,
+            values,
         )
-        .map_err(|_| ExecutorError::Normalization)?;
-        // Two evaluations of the same deterministic control share one
-        // execution context (and one RunId); the schema explicitly permits
-        // repeated RunIds to represent exact repeated output.
-        Ok([run.clone(), run])
     }
+}
+
+/// Builds the two normalized runs for one constructed mechanics control.
+///
+/// This is the single, shared construction path for the load-independent
+/// constructed-controls subset (roster ordinals 24–32). It is a pure function
+/// of `(workload, profile, env/dispatch digests, adapter id)` and spawns no
+/// subprocess: [`NormalizedRun::for_constructed_control`] carries the
+/// preregistered exact vector as the observed final-logit vector by
+/// construction. Both the real [`RealExecutor`] and the hermetic
+/// [`CalibrationExecutor`] doubles used to anchor the constructed-controls
+/// reproducibility invariant call this same function, so the constructed path
+/// is never duplicated.
+///
+/// Two evaluations of the same deterministic control share one execution
+/// context (and one `RunId`); the schema explicitly permits repeated
+/// `RunId`s to represent exact repeated output.
+pub(crate) fn constructed_control_runs(
+    profile_id: ProfileId,
+    environment_digest: BlobDigest,
+    dispatch_digest: BlobDigest,
+    values: &[ExactF64],
+) -> Result<[NormalizedRun; 2], ExecutorError> {
+    let workload = inferspec_schema::ComparisonWorkload::constructed(
+        "control.v0",
+        values.to_vec(),
+        profile_id,
+    )
+    .map_err(constructed_to_executor)?;
+    let run = NormalizedRun::for_constructed_control(
+        &workload,
+        profile_id,
+        environment_digest,
+        dispatch_digest,
+        inferspec_schema::SCALAR_REFERENCE_ADAPTER_ID,
+        &format!(
+            "{}.evaluator.v0",
+            inferspec_schema::SCALAR_REFERENCE_ADAPTER_ID
+        ),
+        inferspec_normalize::ExecutionContainment::ProcessGroup,
+    )
+    .map_err(|_| ExecutorError::Normalization)?;
+    Ok([run.clone(), run])
 }
 
 /// Maps a [`inferspec_gen::MaterializeError`] to a typed [`ExecutorError`].
@@ -1402,6 +1428,7 @@ fn exit_code_for(error: &CollectorError) -> CalibrationExitCode {
 mod tests {
     use super::*;
     use inferspec_normalize::ExecutionContainment;
+    use std::str::FromStr;
 
     fn test_profile_id() -> ProfileId {
         ProfileId::from_canonical_bytes(
@@ -2034,9 +2061,13 @@ mod tests {
         None
     }
 
-    /// Runs the real scalar-only collection and returns the parsed spec plus the
-    /// outcome. Shared by the strict and load-tolerant contract tests.
-    fn real_scalar_only_collect() -> (ComparisonCalibrationSpec, CollectOutcome) {
+    /// Runs the real scalar-only collection and returns the parsed spec, the
+    /// outcome, and the temp directory holding the written manifest. The temp
+    /// directory is returned (not dropped) so callers can read the manifest
+    /// file from `outcome.path` after this helper returns; dropping it early
+    /// would delete the manifest before the caller's atomic-write check.
+    fn real_scalar_only_collect() -> (ComparisonCalibrationSpec, CollectOutcome, tempfile::TempDir)
+    {
         let Some(reference) = reference_adapter_binary() else {
             eprintln!("skipped: reference adapter binary not built");
             // Returning a sentinel is not possible without a spec; the callers
@@ -2065,7 +2096,7 @@ mod tests {
         .expect("real scalar-only collection succeeds");
         let spec =
             ComparisonCalibrationSpec::from_canonical_json(&outcome.bytes).expect("reparsed");
-        (spec, outcome)
+        (spec, outcome, out)
     }
 
     /// Split by arm: the load-independent invariants the collection always
@@ -2076,7 +2107,7 @@ mod tests {
             eprintln!("skipped: reference adapter binary not built");
             return;
         };
-        let (spec, outcome) = real_scalar_only_collect();
+        let (spec, outcome, _out) = real_scalar_only_collect();
         assert_eq!(
             spec.entries().len(),
             inferspec_schema::PREREGISTERED_ROSTER_V0_SLOTS,
@@ -2159,7 +2190,7 @@ mod tests {
             eprintln!("skipped: reference adapter binary not built");
             return;
         };
-        let (spec, outcome) = real_scalar_only_collect();
+        let (spec, outcome, _out) = real_scalar_only_collect();
         assert_eq!(
             spec.entries().len(),
             inferspec_schema::PREREGISTERED_ROSTER_V0_SLOTS,
@@ -2195,5 +2226,345 @@ mod tests {
                 Some(ExclusionReason::UnavailableProvenance)
             );
         }
+    }
+
+    // -- WP-04 constructed-controls reproducibility anchor -------------------
+    //
+    // The full 38-slot W1.P v0 manifest is load-sensitive: a scalar reference
+    // subprocess can exceed its wall-clock budget under concurrent build load
+    // (the WP-04 transcript records this), so its identity
+    // `c824a9b4...81378` (33 included / 5 excluded, 55 582 bytes) is recorded
+    // only as a NON-asserted reference below and is anchored separately by the
+    // `#[ignore]` quiet-host strict contract above.
+    //
+    // The constructed-controls SUB-IDENTITY, by contrast, is load-
+    // INDEPENDENT: the nine constructed mechanics slots (ordinals 24–32) are
+    // carried by `NormalizedRun::for_constructed_control`, which spawns NO
+    // subprocess and is a pure function of `(workload, profile, env/dispatch
+    // digests, adapter id)`. Their stored canonical form depends only on the
+    // preregistered exact vector bits and profile binding (the run is used only
+    // as a deterministic validation gate), so the sub-identity is reproducible
+    // on any host under any load. This test turns the transcript's prose
+    // reproducibility claim into a machine-checked invariant for that subset by
+    // collecting ONLY the constructed controls through a hermetic executor
+    // double that mirrors `RealExecutor::run_constructed` exactly (no binary,
+    // no subprocess) and asserting a checked-in DERIVED identity.
+
+    /// Full-manifest identity recorded by the WP-04 transcript. This is
+    /// load-sensitive (scalar subprocess slots can time out) and is NOT
+    /// asserted here; the strict full-manifest contract is the `#[ignore]`
+    /// `real_roster_strict_quiet_host_contract` test. Recorded for reference.
+    const WP04_FULL_MANIFEST_IDENTITY_REFERENCE: &str =
+        "c824a9b45aa0635f4a0ff36826a2b8aece0d15be270b3a66e1c18989b7281378";
+
+    /// The checked-in reproducibility anchor for the load-independent
+    /// constructed-controls sub-identity (roster ordinals 24–32). This is a
+    /// DERIVED identity — the canonical JSON of a `ComparisonCalibrationSpec`
+    /// containing exactly the nine constructed mechanics entries (renumbered
+    /// to ordinals 0–8, since the schema requires consecutive-from-zero
+    /// ordinals), fed through `ComparisonCalibrationSpec::identity()`. It was
+    /// derived empirically from a collection through the hermetic
+    /// `ConstructedOnlyExecutor` and then frozen as a constant; the test asserts
+    /// every fresh collection reproduces it. If this constant becomes unstable,
+    /// that is a real regression in the constructed-control construction, not a
+    /// test artifact — investigate, do not update it blindly.
+    const CONSTRUCTED_CONTROLS_SUB_IDENTITY: &str =
+        "1f2a468337281c904eddd5f25cace10d90dc9242e63109c648eb0cdeccb16436";
+
+    /// Hermetic executor double isolating the load-independent constructed-
+    /// controls subset. `run_empirical` returns `UnavailableProvenance`, so the
+    /// 29 empirical slots (ordinals 0–23 and 33–37) become typed
+    /// `UnavailableProvenance` exclusions — a valid incomplete roster, never a
+    /// hard error. `run_constructed` mirrors `RealExecutor::run_constructed`
+    /// EXACTLY by delegating to the shared `constructed_control_runs` helper
+    /// (the same production path) bound to the real `RecordedProvenance`
+    /// digests and `SCALAR_REFERENCE_ADAPTER_ID`. No binary, no subprocess.
+    struct ConstructedOnlyExecutor {
+        profile_id: ProfileId,
+        environment_digest: BlobDigest,
+        dispatch_digest: BlobDigest,
+    }
+
+    impl ConstructedOnlyExecutor {
+        /// Builds the double bound to the real recorded provenance, mirroring
+        /// `RealExecutor::new`'s constructed-control binding exactly.
+        fn new() -> Self {
+            let provenance = RecordedProvenance::resolve().expect("recorded provenance resolves");
+            Self {
+                profile_id: test_profile_id(),
+                environment_digest: provenance.environment_digest,
+                dispatch_digest: provenance.dispatch_digest,
+            }
+        }
+    }
+
+    impl CalibrationExecutor for ConstructedOnlyExecutor {
+        fn run_empirical(
+            &mut self,
+            _adapter_id: &str,
+            _seed: u64,
+            _repetitions: usize,
+        ) -> Result<Vec<NormalizedRun>, ExecutorError> {
+            // The 29 empirical slots are out of scope for this anchor. They are
+            // excluded with a typed `UnavailableProvenance` (valid incomplete
+            // roster), not a hard error — exactly the structural exclusion the
+            // real path records when a required adapter binary is absent.
+            Err(ExecutorError::UnavailableProvenance)
+        }
+
+        fn run_constructed(
+            &mut self,
+            values: &[ExactF64],
+        ) -> Result<[NormalizedRun; 2], ExecutorError> {
+            constructed_control_runs(
+                self.profile_id,
+                self.environment_digest,
+                self.dispatch_digest,
+                values,
+            )
+        }
+    }
+
+    /// The roster ordinals of the nine constructed mechanics slots.
+    const CONSTRUCTED_ORDINALS: [u64; 9] = [24, 25, 26, 27, 28, 29, 30, 31, 32];
+
+    /// Builds one constructed mechanics `ComparisonCalibrationEntry` at
+    /// `ordinal` from the preregistered roster slot, reusing the public schema
+    /// constructors (the same constructors the production `build_exact_tie` /
+    /// `build_near_tie` path calls). `ordinal` may renumber the slot for a
+    /// sub-spec; the workload and mechanics fields are unchanged.
+    fn constructed_entry_at(
+        slot: &CalibrationRosterV0Slot,
+        ordinal: u64,
+        profile_id: ProfileId,
+    ) -> ComparisonCalibrationEntry {
+        match slot.kind() {
+            CalibrationRosterV0SlotKind::ExactTie {
+                values,
+                tied_token_ids,
+                winner_token_id,
+            } => ComparisonCalibrationEntry::exact_tie_control(
+                ordinal,
+                ComparisonWorkload::constructed("control.v0", values.clone(), profile_id)
+                    .expect("constructed workload"),
+                tied_token_ids.clone(),
+                *winner_token_id,
+                2,
+            )
+            .expect("exact-tie entry"),
+            CalibrationRosterV0SlotKind::NearTie {
+                values,
+                winner_token_id,
+                runner_up_token_id,
+                margin,
+            } => ComparisonCalibrationEntry::constructed_near_tie_control(
+                ordinal,
+                ComparisonWorkload::constructed("control.v0", values.clone(), profile_id)
+                    .expect("constructed workload"),
+                *winner_token_id,
+                *runner_up_token_id,
+                *margin,
+                2,
+            )
+            .expect("near-tie entry"),
+            CalibrationRosterV0SlotKind::SameEngine { .. }
+            | CalibrationRosterV0SlotKind::SameComputePath { .. }
+            | CalibrationRosterV0SlotKind::CleanCross { .. } => {
+                panic!(
+                    "constructed_entry_at called on a non-constructed slot {}",
+                    slot.ordinal()
+                );
+            }
+        }
+    }
+
+    /// Collects the constructed-only manifest through the hermetic double and
+    /// returns the parsed spec, canonical bytes, and identity.
+    fn collect_constructed_only() -> (
+        ComparisonCalibrationSpec,
+        Vec<u8>,
+        inferspec_schema::ComparisonCalibrationId,
+    ) {
+        let mut executor = ConstructedOnlyExecutor::new();
+        let out = tempdir("calib-constructed-only");
+        let outcome = collect_calibration(
+            &mut executor,
+            &CollectCalibrationOptions {
+                output: out.path().join("manifest"),
+                profile_id: test_profile_id(),
+            },
+        )
+        .expect("constructed-only collection succeeds");
+        let spec =
+            ComparisonCalibrationSpec::from_canonical_json(&outcome.bytes).expect("reparsed");
+        (spec, outcome.bytes, outcome.identity)
+    }
+
+    /// Derives the constructed-controls sub-identity from the nine
+    /// preregistered constructed roster slots: build a 9-entry
+    /// `ComparisonCalibrationSpec` (ordinals 0–8) and compute its identity.
+    /// The entries are rebuilt from the roster's preregistered bits via the
+    /// public schema constructors, so no construction logic is duplicated.
+    fn constructed_controls_sub_identity(
+        profile_id: ProfileId,
+    ) -> inferspec_schema::ComparisonCalibrationId {
+        let slots = CalibrationRosterV0::slots();
+        let mut sub_entries = Vec::with_capacity(CONSTRUCTED_ORDINALS.len());
+        for (sub_ordinal, roster_ordinal) in CONSTRUCTED_ORDINALS.iter().copied().enumerate() {
+            let slot = slots
+                .iter()
+                .find(|slot| slot.ordinal() == roster_ordinal)
+                .expect("constructed roster slot present");
+            sub_entries.push(constructed_entry_at(slot, sub_ordinal as u64, profile_id));
+        }
+        let sub_spec = ComparisonCalibrationSpec::new(sub_entries).expect("9-entry sub-spec");
+        sub_spec.identity().expect("sub-spec identity")
+    }
+
+    /// The collected manifest's nine constructed entries (ordinals 24–32).
+    fn collected_constructed_entries(
+        spec: &ComparisonCalibrationSpec,
+    ) -> Vec<ComparisonCalibrationEntry> {
+        CONSTRUCTED_ORDINALS
+            .iter()
+            .map(|&ordinal| {
+                spec.entries()
+                    .iter()
+                    .find(|entry| entry.ordinal() == ordinal)
+                    .expect("constructed slot present in manifest")
+                    .clone()
+            })
+            .collect()
+    }
+
+    /// Anchors the load-INDEPENDENT constructed-controls sub-identity as a
+    /// checked-in, machine-checked invariant.
+    ///
+    /// (a) The full collected manifest round-trips through
+    /// `ComparisonCalibrationSpec::from_canonical_json` and
+    /// `PreregisteredCalibrationRosterV0::from_spec`; its nine constructed
+    /// slots are collected (not excluded) and its 29 empirical slots are typed
+    /// `UnavailableProvenance` exclusions. (b) Two independent collections in
+    /// two temp dirs produce byte-identical canonical bytes and identical
+    /// identities (determinism). (c) The constructed-controls sub-identity —
+    /// derived from the nine roster slots — equals the checked-in
+    /// `CONSTRUCTED_CONTROLS_SUB_IDENTITY` constant and is reproduced by both
+    /// collections. No subprocess is spawned in the constructed path.
+    #[test]
+    fn constructed_controls_sub_identity_is_a_checked_in_reproducibility_anchor() {
+        // (a) Collect once and round-trip the full manifest.
+        let (spec, bytes, identity) = collect_constructed_only();
+        assert_eq!(
+            spec.entries().len(),
+            inferspec_schema::PREREGISTERED_ROSTER_V0_SLOTS,
+            "exactly 38 slots"
+        );
+        let reparsed =
+            ComparisonCalibrationSpec::from_canonical_json(&bytes).expect("round-trip parse");
+        let roster = PreregisteredCalibrationRosterV0::from_spec(&reparsed)
+            .expect("roster accepts the constructed-only manifest");
+        assert_eq!(
+            roster.identity().expect("roster identity"),
+            identity,
+            "roster identity matches the collected identity"
+        );
+
+        // The 29 empirical slots are typed `UnavailableProvenance` exclusions
+        // (valid incomplete roster), and the nine constructed mechanics slots
+        // are collected. The empirical exclusions are NOT a hard error.
+        let empirical_ordinals: [u64; 29] = [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+            33, 34, 35, 36, 37,
+        ];
+        for ordinal in empirical_ordinals {
+            let entry = spec
+                .entries()
+                .iter()
+                .find(|entry| entry.ordinal() == ordinal)
+                .expect("empirical slot present");
+            assert!(
+                entry.is_excluded(),
+                "empirical slot {ordinal} excluded under the constructed-only double"
+            );
+            assert_eq!(
+                entry.exclusion_reason(),
+                Some(ExclusionReason::UnavailableProvenance),
+                "empirical slot {ordinal} is a typed unavailable-provenance exclusion"
+            );
+        }
+        for ordinal in CONSTRUCTED_ORDINALS {
+            let entry = spec
+                .entries()
+                .iter()
+                .find(|entry| entry.ordinal() == ordinal)
+                .expect("constructed slot present");
+            assert!(
+                !entry.is_excluded(),
+                "constructed mechanics slot {ordinal} is collected (load-independent)"
+            );
+        }
+
+        // The reconstructed (roster-derived) nine entries at ordinals 24–32 are
+        // bit-identical to the production-collected entries, proving the
+        // sub-identity is derived from the actual collected controls and not
+        // an independently authored artifact.
+        let collected = collected_constructed_entries(&spec);
+        let profile = test_profile_id();
+        let slots = CalibrationRosterV0::slots();
+        for (roster_ordinal, collected_entry) in CONSTRUCTED_ORDINALS.iter().zip(&collected) {
+            let slot = slots
+                .iter()
+                .find(|slot| slot.ordinal() == *roster_ordinal)
+                .expect("roster slot");
+            let reconstructed = constructed_entry_at(slot, *roster_ordinal, profile);
+            assert_eq!(
+                reconstructed, *collected_entry,
+                "roster-derived entry at ordinal {roster_ordinal} matches the collected entry"
+            );
+        }
+
+        // (b) Determinism: a second, independent collection produces
+        // byte-identical canonical bytes and an identical identity.
+        let (spec_b, bytes_b, identity_b) = collect_constructed_only();
+        assert_eq!(
+            bytes, bytes_b,
+            "canonical bytes byte-identical across collections"
+        );
+        assert_eq!(
+            identity, identity_b,
+            "identity identical across collections"
+        );
+        let _ = spec_b;
+
+        // (c) The constructed-controls sub-identity equals the checked-in
+        // anchor and is reproduced by both collections' derived sub-identities.
+        let sub_identity = constructed_controls_sub_identity(profile);
+        let sub_identity_b = constructed_controls_sub_identity(profile);
+        assert_eq!(
+            sub_identity, sub_identity_b,
+            "sub-identity is deterministic across independent derivations"
+        );
+        let anchor =
+            inferspec_schema::ComparisonCalibrationId::from_str(CONSTRUCTED_CONTROLS_SUB_IDENTITY)
+                .expect("checked-in anchor parses as a calibration identity");
+        assert_eq!(
+            sub_identity, anchor,
+            "constructed-controls sub-identity matches the checked-in reproducibility anchor"
+        );
+
+        // The full-manifest identity from the transcript is load-sensitive and
+        // is recorded as a NON-asserted reference here. Confirm it parses (so
+        // the reference constant stays well-formed) but never block on it.
+        let _full_reference = inferspec_schema::ComparisonCalibrationId::from_str(
+            WP04_FULL_MANIFEST_IDENTITY_REFERENCE,
+        )
+        .expect("transcript full-manifest identity reference is well-formed");
+        // Sanity: the sub-identity is distinct from the full-manifest
+        // reference (they are different artifacts by construction).
+        assert_ne!(
+            sub_identity.to_string(),
+            WP04_FULL_MANIFEST_IDENTITY_REFERENCE,
+            "sub-identity is a distinct artifact from the full manifest"
+        );
     }
 }
