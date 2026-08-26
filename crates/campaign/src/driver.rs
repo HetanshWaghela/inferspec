@@ -35,15 +35,54 @@ use inferspec_schema::{
 use crate::case_result::{PerCaseResult, PerClassAggregate, earliest_observable_eq};
 use crate::executor::{CampaignExecError, CampaignExecutor, CaseContext, ExecOutcome};
 use crate::manifest_build::{CAMPAIGN_FAULT_KINDS, CampaignPlan, PlanEntry};
+use serde::{Deserialize, Serialize};
+
+/// Serde module for [`CampaignManifest`], which does not derive `Serialize`/
+/// `Deserialize` in the schema crate (its canonical form goes through a private
+/// `RawCampaignManifest` and an identity digest). We serialize via the
+/// manifest's own `canonical_json()` / `from_canonical_json()` so the embedded
+/// manifest in a [`CampaignOutcome`] is byte-identical to the standalone
+/// manifest artifact (evidence traceability: the outcome pins the exact
+/// manifest it ran against).
+mod campaign_manifest_serde {
+    use super::CampaignManifest;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(super) fn serialize<S>(value: &CampaignManifest, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let bytes = value
+            .canonical_json()
+            .map_err(|err| serde::ser::Error::custom(err.to_string()))?;
+        // The manifest's canonical JSON is a strict RFC-8785 byte string; embed
+        // it as a serde_json::Value so the surrounding outcome stays a single
+        // canonical JSON object.
+        let value = serde_json::from_slice::<serde_json::Value>(&bytes)
+            .map_err(serde::ser::Error::custom)?;
+        value.serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<CampaignManifest, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let bytes = serde_json::to_vec(&value).map_err(serde::de::Error::custom)?;
+        CampaignManifest::from_canonical_json(&bytes).map_err(serde::de::Error::custom)
+    }
+}
 
 /// The complete outcome of one campaign run. NO verdict, NO alert threshold.
 ///
 /// Carries the manifest it ran against, the per-case traceability, the
 /// per-class raw counts with fixed denominators, and the totals. A reviewer
 /// computes any rate from the raw counts + denominators.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CampaignOutcome {
     /// The locked manifest the driver ran against.
+    #[serde(with = "campaign_manifest_serde")]
     manifest: CampaignManifest,
     /// Per-case results, one per entry, in ordinal order.
     per_case: Vec<PerCaseResult>,
@@ -81,6 +120,35 @@ impl CampaignOutcome {
     #[must_use]
     pub const fn total_runnable(&self) -> u64 {
         self.total_runnable
+    }
+
+    /// Serializes this campaign outcome as strict RFC-8785 canonical JSON.
+    ///
+    /// The embedded manifest is serialized via its own canonical form, so the
+    /// outcome pins the exact manifest it ran against (evidence traceability).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if canonical serialization of the outcome or its
+    /// embedded manifest fails.
+    pub fn to_canonical_json(
+        &self,
+    ) -> Result<Vec<u8>, inferspec_schema::canonical_json::CanonicalJsonError> {
+        inferspec_schema::canonical_json::to_vec(self)
+    }
+
+    /// Parses a campaign outcome from strict RFC-8785 canonical JSON.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for non-canonical JSON, unknown fields, a verdict
+    /// outcome tag (the embedded per-case `ComparisonOutcome` custom
+    /// `Deserialize` rejects verdict tags in non-test builds, preserving the
+    /// WP-07 seal), or a malformed embedded manifest.
+    pub fn from_canonical_json(
+        bytes: &[u8],
+    ) -> Result<Self, inferspec_schema::canonical_json::CanonicalJsonError> {
+        inferspec_schema::canonical_json::from_slice(bytes)
     }
 }
 

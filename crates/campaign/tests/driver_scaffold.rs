@@ -601,3 +601,76 @@ fn choice_sequence_digest_is_used_for_workload_identity() {
     let digest = choice_sequence_digest(entry.fixture().choice_sequence()).expect("digest");
     assert_eq!(digest.as_bytes().len(), 32);
 }
+
+// ===========================================================================
+// WP-08b: CampaignOutcome canonical-JSON round-trip + verdict-seal preservation.
+// ===========================================================================
+
+#[test]
+fn campaign_outcome_round_trips_canonical_json() {
+    let plan_assignments = six_entry_plan();
+    let (plan, _harness) = build_plan(plan_assignments);
+
+    let mut specs = BTreeMap::new();
+    for (i, _kind) in CAMPAIGN_FAULT_KINDS.iter().enumerate() {
+        let ordinal = u64::try_from(i + 1).unwrap();
+        let gt = ground_truth_for(&plan, i + 1);
+        specs.insert(
+            ordinal,
+            HermeticOutcomeSpec::Outcome(ExecOutcome::new(Some(gt), true, true)),
+        );
+    }
+    specs.insert(0, HermeticOutcomeSpec::Missing);
+
+    let executor = HermeticExecutor::from_specs(specs);
+    let driver = CampaignDriver::new(executor, plan);
+    let outcome = driver.run();
+
+    let bytes = outcome.to_canonical_json().expect("serialize outcome");
+    // The output must be byte-canonical RFC-8785.
+    canonical_json::verify(&bytes).expect("outcome output is strict canonical");
+
+    let restored =
+        inferspec_campaign::CampaignOutcome::from_canonical_json(&bytes).expect("round-trip");
+    assert_eq!(restored.total_attempted(), outcome.total_attempted());
+    assert_eq!(restored.total_runnable(), outcome.total_runnable());
+    assert_eq!(restored.per_case().len(), outcome.per_case().len());
+    assert_eq!(restored.per_class().len(), outcome.per_class().len());
+    // The embedded manifest round-trips byte-identically: re-serializing the
+    // restored manifest produces the same canonical bytes as the original.
+    assert_eq!(
+        restored.manifest().canonical_json().unwrap(),
+        outcome.manifest().canonical_json().unwrap(),
+        "embedded manifest must be byte-identical after outcome round-trip"
+    );
+    // Every per-case outcome is a production terminal, never a verdict.
+    for case in restored.per_case() {
+        match case.comparison_outcome() {
+            inferspec_schema::ComparisonOutcome::ExcludedExactTie(_)
+            | inferspec_schema::ComparisonOutcome::PolicyUnavailable { .. } => {}
+            other => panic!("a verdict variant {other:?} must never appear"),
+        }
+    }
+}
+
+#[test]
+fn campaign_outcome_rejects_forged_verdict_in_per_case() {
+    let plan_assignments = six_entry_plan();
+    let (plan, _harness) = build_plan(plan_assignments);
+
+    let executor = HermeticExecutor::from_specs(BTreeMap::new());
+    let driver = CampaignDriver::new(executor, plan);
+    let outcome = driver.run();
+
+    let json = String::from_utf8(outcome.to_canonical_json().expect("serialize")).expect("utf8");
+    // Forge a near_tie_resolved verdict into the first per-case comparison_outcome.
+    let forged = json.replace(
+        r#"comparison_outcome":{"outcome":"policy_unavailable","policy":"near_tie"}"#,
+        r#"comparison_outcome":{"outcome":"near_tie_resolved","policy":{"profile":"66ee0a33182b91cd05bb947f57c93e00afdc8763837845d398015d7710639a9c"}}"#,
+    );
+    assert_ne!(forged, json);
+    assert!(
+        inferspec_campaign::CampaignOutcome::from_canonical_json(forged.as_bytes()).is_err(),
+        "a campaign outcome must NOT be forgeable to carry a verdict in any per-case result"
+    );
+}

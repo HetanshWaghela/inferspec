@@ -257,6 +257,8 @@ dependencies = [
  "inferspec-fixture",
  "inferspec-gen",
  "inferspec-schema",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
 ]
