@@ -10,7 +10,7 @@
 //! assertions below document the expected unreachable surface.
 
 use inferspec_schema::{
-    AcceptedPolicyId, ComparisonOutcome, ComparisonPreparation, ComparisonRegime, ComparisonResult,
+    AcceptedPolicyId, ComparisonOutcome, ComparisonPreparation, ComparisonResult,
     ComparisonResultBinding, ComparisonWorkloadId, ExactTieCleared, ExactTieSide, ExcludedExactTie,
     ProfileId, StableRepeatability, UnavailableComparisonPolicy,
 };
@@ -105,24 +105,29 @@ fn accepted_policy_id_type_is_visible_but_not_constructible_downstream() {
             policy: UnavailableComparisonPolicy::NearTie
         }
     ));
-    // `AcceptedPolicyId` is nameable (the variant field type is public) but we
-    // cannot build one here. Demonstrating the accessor is reachable via a
-    // parsed future-verdict shape:
+    // `AcceptedPolicyId` is nameable (the variant field type is public) but
+    // has NO public constructor, and — critically — the verdict tags are
+    // REJECTED at parse time in a production build. A downstream crate cannot
+    // forge a verdict-bearing ComparisonResult from crafted bytes: the
+    // custom `Deserialize` for `ComparisonOutcome` rejects `near_tie_resolved`,
+    // `numerical_compared`, and `regime_declared` outside `cfg(test)`. This is
+    // the load-bearing WP-07 invariant: a verdict requires the sealed
+    // proof-token chain AND an accepted policy identity, never a byte forgery.
     let near_tie_json = format!(
         "{{\"schema_version\":\"inferspec.comparison-result.v0\",\"binding\":{{\"workload_id\":\"{WORKLOAD_HEX}\",\"profile_id\":\"{FROZEN_PROFILE_HEX}\"}},\"outcome\":{{\"outcome\":\"near_tie_resolved\",\"policy\":{{\"profile\":\"{FROZEN_PROFILE_HEX}\"}}}}}}"
     );
-    let parsed = ComparisonResult::from_canonical_json(near_tie_json.as_bytes()).unwrap();
-    if let ComparisonOutcome::NearTieResolved { policy } = parsed.outcome() {
-        // The parsed token exposes its profile id, proving the wire shape is
-        // fixed for a successor — but this value came from parsing, not from a
-        // constructor reachable in production.
-        assert_eq!(policy.profile_id(), frozen_profile());
-        // The observed value is an AcceptedPolicyId; we cannot construct one,
-        // only read one. (Trivially bind the type to prove the name resolves.)
-        let _: &AcceptedPolicyId = policy;
-    } else {
-        panic!("expected near_tie_resolved");
-    }
+    let parse_result = ComparisonResult::from_canonical_json(near_tie_json.as_bytes());
+    assert!(
+        parse_result.is_err(),
+        "a downstream crate must NOT be able to forge a verdict-bearing result \
+         from crafted JSON; the verdict tag must be rejected at parse time in \
+         a production build (integration test = no cfg(test) on the schema crate)"
+    );
+    // The `AcceptedPolicyId` type is nameable here (so the wire shape is part
+    // of the public ABI for a future successor), but we cannot construct or
+    // obtain one in this crate — neither by constructor nor by parsing a
+    // verdict. This is the intended, enforceable boundary.
+    let _ = std::marker::PhantomData::<AcceptedPolicyId>;
 }
 
 // ===========================================================================
@@ -262,29 +267,22 @@ fn exact_tie_rejects_winner_not_first() {
 }
 
 // ===========================================================================
-// 8. The future verdict shapes (opaque regime) are parseable but encode no
-//    threshold; they are the typed hole for a successor.
+// 8. The future verdict shapes are REJECTED at parse time in a downstream
+//    build: the verdict tag cannot be forged from bytes. (The round-trip and
+//    no-threshold properties are exercised in-crate where cfg(test) admits
+//    the verdict tags.)
 // ===========================================================================
 
 #[test]
-fn future_regime_shape_round_trips_without_threshold() {
+fn regime_verdict_tag_is_rejected_at_parse_time_downstream() {
     let json = format!(
         "{{\"schema_version\":\"inferspec.comparison-result.v0\",\"binding\":{{\"workload_id\":\"{WORKLOAD_HEX}\",\"profile_id\":\"{FROZEN_PROFILE_HEX}\"}},\"outcome\":{{\"outcome\":\"regime_declared\",\"policy\":{{\"profile\":\"{FROZEN_PROFILE_HEX}\"}},\"regime\":\"different_implementation_numerical\"}}}}"
     );
-    let result = ComparisonResult::from_canonical_json(json.as_bytes()).unwrap();
-    let text = String::from_utf8(result.to_canonical_json().unwrap()).unwrap();
-    assert!(text.contains("\"regime\""));
-    assert!(text.contains("\"different_implementation_numerical\""));
-    // No threshold/tolerance field is present anywhere.
-    for forbidden in ["threshold", "tolerance", "margin", "epsilon", "ulp"] {
-        assert!(
-            !text.contains(forbidden),
-            "regime shape must not carry {forbidden}"
-        );
-    }
-    if let ComparisonOutcome::RegimeDeclared { regime, .. } = result.outcome() {
-        assert_eq!(*regime, ComparisonRegime::DifferentImplementationNumerical);
-    } else {
-        panic!("expected regime_declared");
-    }
+    let result = ComparisonResult::from_canonical_json(json.as_bytes());
+    assert!(
+        result.is_err(),
+        "a downstream crate must NOT be able to forge a regime verdict from \
+         crafted JSON; the verdict tag is rejected at parse time in a \
+         production build"
+    );
 }

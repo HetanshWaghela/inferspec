@@ -302,7 +302,19 @@ pub enum ComparisonRegime {
 /// no public constructor, so they are **unreachable in production** and carry
 /// no threshold, tolerance, margin, or epsilon field. They are a typed hole
 /// for a future threshold-bearing policy and encode no value.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// # Deserialization safety
+///
+/// This enum uses a **custom `Deserialize`** so that the verdict-bearing
+/// variants are not constructible from bytes in production. A crafted JSON
+/// file cannot forge a `NearTieResolved`/`NumericalCompared`/`RegimeDeclared`
+/// outcome through the public [`ComparisonResult::from_canonical_json`] path:
+/// the verdict tags are rejected at parse time in non-test builds. Under
+/// `cfg(test)` the derived deserializer is used so in-crate tests can exercise
+/// the fixed wire shape. This is the load-bearing WP-07 invariant: a verdict
+/// requires the sealed proof-token chain AND an accepted policy identity, never
+/// a byte forgery.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ComparisonOutcome {
     /// Stage-2 exact-tie exclusion: the deterministic lowest-ID winner was
@@ -338,6 +350,124 @@ pub enum ComparisonOutcome {
         /// The declared comparison regime (opaque token, no value encoded).
         regime: ComparisonRegime,
     },
+}
+
+/// The verdict-bearing `ComparisonOutcome` tags that are rejected at parse time
+/// in production. They are accepted only under `cfg(test)` so in-crate tests
+/// can exercise the fixed wire shape.
+const VERDICT_TAGS: &[&str] = &["near_tie_resolved", "numerical_compared", "regime_declared"];
+
+impl<'de> Deserialize<'de> for ComparisonOutcome {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        // Parse to an owned JSON value first so we can inspect the outcome tag
+        // before reconstructing the typed enum. This is the load-bearing gate:
+        // a verdict tag in a non-test build is rejected here, so no byte forgery
+        // can produce a verdict-bearing ComparisonResult through the public
+        // from_canonical_json path.
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let tag = value
+            .get("outcome")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| serde::de::Error::custom("comparison outcome missing `outcome` tag"))?;
+        if !cfg!(test) && VERDICT_TAGS.contains(&tag) {
+            return Err(serde::de::Error::custom(format!(
+                "verdict outcome `{tag}` is not constructible from bytes in a \
+                 production build; it requires an accepted policy identity and \
+                 the sealed proof-token chain"
+            )));
+        }
+        // Under cfg(test) the verdict tags (and always the production-allowed
+        // tags) reconstruct through the derived deserialize shape. We keep a
+        // private mirror of the derived Deserialize under cfg(test) by
+        // re-parsing the value through serde_json::from_value using a shadow
+        // type. In production, only the allowed tags reach here.
+        Self::from_value(&value).map_err(serde::de::Error::custom)
+    }
+}
+
+impl ComparisonOutcome {
+    /// Reconstructs a `ComparisonOutcome` from a pre-validated JSON value. This
+    /// is the reconstruction path used by [`Deserialize`]; it is kept private so
+    /// the tag gate in `Deserialize` cannot be bypassed.
+    fn from_value(value: &serde_json::Value) -> Result<Self, ComparisonResultError> {
+        let tag = value
+            .get("outcome")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| {
+                ComparisonResultError::Invalid(
+                    "comparison outcome missing `outcome` tag".to_owned(),
+                )
+            })?;
+        // Internally-tagged representation: the variant's fields sit alongside
+        // the `outcome` tag. Strip the tag before reconstructing the inner
+        // struct so deny_unknown_fields on the inner type does not reject it.
+        let mut inner = value.clone();
+        if let serde_json::Value::Object(map) = &mut inner {
+            map.remove("outcome");
+        }
+        match tag {
+            "excluded_exact_tie" => {
+                let excluded: ExcludedExactTie = serde_json::from_value(inner)
+                    .map_err(|e| ComparisonResultError::Invalid(e.to_string()))?;
+                Ok(Self::ExcludedExactTie(excluded))
+            }
+            "policy_unavailable" => {
+                let policy_value = inner.get("policy").cloned().ok_or_else(|| {
+                    ComparisonResultError::Invalid(
+                        "policy_unavailable outcome missing `policy` field".to_owned(),
+                    )
+                })?;
+                let policy: UnavailableComparisonPolicy = serde_json::from_value(policy_value)
+                    .map_err(|e| ComparisonResultError::Invalid(e.to_string()))?;
+                Ok(Self::PolicyUnavailable { policy })
+            }
+            "near_tie_resolved" => Self::reconstruct_verdict(&inner, VerdictKind::NearTie),
+            "numerical_compared" => Self::reconstruct_verdict(&inner, VerdictKind::Numerical),
+            "regime_declared" => Self::reconstruct_verdict(&inner, VerdictKind::Regime),
+            other => Err(ComparisonResultError::Invalid(format!(
+                "unknown comparison outcome tag `{other}`"
+            ))),
+        }
+    }
+
+    /// Reconstructs a verdict-bearing outcome from a JSON value. Only reachable
+    /// under `cfg(test)` (the `Deserialize` gate rejects verdict tags in
+    /// production before this is called).
+    fn reconstruct_verdict(
+        inner: &serde_json::Value,
+        kind: VerdictKind,
+    ) -> Result<Self, ComparisonResultError> {
+        let policy_value = inner.get("policy").cloned().ok_or_else(|| {
+            ComparisonResultError::Invalid("verdict missing `policy` field".to_owned())
+        })?;
+        let policy: AcceptedPolicyId = serde_json::from_value(policy_value)
+            .map_err(|e| ComparisonResultError::Invalid(e.to_string()))?;
+        match kind {
+            VerdictKind::NearTie => Ok(Self::NearTieResolved { policy }),
+            VerdictKind::Numerical => Ok(Self::NumericalCompared { policy }),
+            VerdictKind::Regime => {
+                let regime_value = inner.get("regime").cloned().ok_or_else(|| {
+                    ComparisonResultError::Invalid(
+                        "regime verdict missing `regime` field".to_owned(),
+                    )
+                })?;
+                let regime: ComparisonRegime = serde_json::from_value(regime_value)
+                    .map_err(|e| ComparisonResultError::Invalid(e.to_string()))?;
+                Ok(Self::RegimeDeclared { policy, regime })
+            }
+        }
+    }
+}
+
+/// Discriminant for the three verdict-bearing outcomes (private helper).
+#[derive(Clone, Copy)]
+enum VerdictKind {
+    NearTie,
+    Numerical,
+    Regime,
 }
 
 /// Construction or (de)serialization failure for a [`ComparisonResult`] carrier.
@@ -995,5 +1125,40 @@ mod tests {
                 policy: UnavailableComparisonPolicy::NearTie
             }
         ));
+    }
+
+    // ---------------------------------------------------------------------
+    // The future verdict shapes round-trip in-crate (cfg(test) allows the
+    // verdict tags) but encode NO threshold/tolerance/margin/epsilon.
+    // ---------------------------------------------------------------------
+
+    #[test]
+    fn future_regime_shape_round_trips_without_threshold() {
+        let binding = sample_binding();
+        let stability = ComparisonPreparation::establish_repeatability(binding, true);
+        let cleared = match ComparisonPreparation::clear_exact_tie(stability, None) {
+            ClearExactTieResult::Cleared(proof) => proof,
+            ClearExactTieResult::Excluded(_) => panic!("expected cleared"),
+        };
+        let near = ComparisonPreparation::disposition_near_tie(cleared, accepted_policy());
+        let numerical = ComparisonPreparation::disposition_numerical(near, accepted_policy());
+        let _regime_proof = ComparisonPreparation::declare_regime(numerical, accepted_policy());
+        let result = ComparisonResult::regime_declared(
+            binding,
+            accepted_policy(),
+            ComparisonRegime::DifferentImplementationNumerical,
+        )
+        .expect("construct regime verdict");
+        let json = result.to_canonical_json().expect("serialize");
+        let restored = ComparisonResult::from_canonical_json(&json).expect("round-trip");
+        assert_eq!(result, restored);
+        let text = String::from_utf8(json.clone()).unwrap();
+        assert!(text.contains("\"regime_declared\""));
+        for forbidden in ["threshold", "tolerance", "margin", "epsilon", "ulp"] {
+            assert!(
+                !text.contains(forbidden),
+                "regime shape must not carry {forbidden}"
+            );
+        }
     }
 }
