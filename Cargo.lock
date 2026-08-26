@@ -251,6 +251,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "inferspec-campaign"
+version = "0.1.0"
+dependencies = [
+ "inferspec-fixture",
+ "inferspec-gen",
+ "inferspec-schema",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "inferspec-cli"
 version = "0.1.0"
 dependencies = [

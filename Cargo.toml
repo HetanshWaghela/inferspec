@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "adapters/reference",
+    "crates/campaign",
     "crates/cli",
     "crates/closure",
     "crates/fixture",
