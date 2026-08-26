@@ -271,10 +271,13 @@ impl ReplayResult {
     ///
     /// Returns [`ReplayResultError`] if serialization fails.
     pub fn to_canonical_json(&self) -> Result<Vec<u8>, ReplayResultError> {
-        match serde_json::to_vec_pretty(self) {
-            Ok(bytes) => Ok(bytes),
-            Err(error) => Err(ReplayResultError::Serialization(error.to_string())),
-        }
+        // Use the strict RFC-8785 canonical serializer so the carrier's bytes
+        // are byte-identical across implementations (the project-wide canonical
+        // serialization invariant). `serde_json::to_vec_pretty` would round-trip
+        // through this carrier's own parser but is not RFC-8785 and is not
+        // stable across implementations.
+        crate::canonical_json::to_vec(self)
+            .map_err(|error| ReplayResultError::Serialization(error.to_string()))
     }
 
     /// Parses a result from canonical JSON, rejecting unknown fields.
@@ -283,11 +286,10 @@ impl ReplayResult {
     ///
     /// Returns [`ReplayResultError`] if the input is not a valid carrier.
     pub fn from_canonical_json(bytes: &[u8]) -> Result<Self, ReplayResultError> {
-        // Parse into an owned value first so no borrowed data can escape the
-        // input slice's lifetime (the carrier is fully owned and `'static`).
-        let value: serde_json::Value = serde_json::from_slice(bytes)
-            .map_err(|error| ReplayResultError::Deserialization(error.to_string()))?;
-        serde_json::from_value(value)
+        // Strict RFC-8785 parse with `deny_unknown_fields` enforced by serde.
+        // `canonical_json::from_slice` rejects non-canonical bytes, duplicate
+        // keys, and out-of-range integers before serde's `deny_unknown_fields`.
+        crate::canonical_json::from_slice(bytes)
             .map_err(|error| ReplayResultError::Deserialization(error.to_string()))
     }
 }
