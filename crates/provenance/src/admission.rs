@@ -505,7 +505,7 @@ pub(crate) fn match_closure(
     }
     for (component, expected_component) in components.iter().zip(expected.components()) {
         match component.status() {
-            ClosureStatus::RegularNonSymlink => {}
+            ClosureStatus::RegularNonSymlink | ClosureStatus::CacheResident => {}
             ClosureStatus::Missing => {
                 return Err(AdmissionNoVerdict::ClosureMissing {
                     ordinal: component.ordinal(),

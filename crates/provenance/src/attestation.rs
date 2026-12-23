@@ -225,6 +225,10 @@ pub enum ClosureStatus {
     Symlink,
     /// The component could not be safely resolved or identified.
     Unverifiable,
+    /// The component is resident in the booted dyld shared cache and was
+    /// identified by its per-image UUID plus the cache aggregate identity
+    /// (accepted `AppleDyldCacheV0` semantics).
+    CacheResident,
 }
 
 /// One ordered member of a recursive native/runtime/dynamic-loader closure.

@@ -59,7 +59,7 @@ stop until it does.
 
 ## Final validation evidence
 
-The following completed against the stable repository at `c98f469` plus this uncommitted addendum.
+The following completed against the stable repository at `53e55ac` plus this uncommitted addendum.
 The W0 record is therefore included in the validated tree. Every final command below exited zero.
 
 ```sh

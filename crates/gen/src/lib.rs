@@ -3,8 +3,10 @@
 //! This crate implements the W2.4 capped v0 generator: a pinned `ChaCha8Rng`
 //! seeded choice sequence that produces structurally valid dense Llama-like
 //! GQA/RMSNorm/RoPE/gated-MLP models in fp32, greedy-decode scenarios, and
-//! deterministic source weights.  It also defines the five seeded-fault
-//! operators required by Gate A item 5.
+//! deterministic source weights.  It also exposes five stable labels for
+//! provisional, deterministic source-weight perturbations.  These labels are
+//! useful for fixture plumbing and reproducibility, but are not implementations
+//! of runtime `RoPE`, masking, KV-cache, transposition, or omission faults.
 //!
 //! # Invariants
 //!
@@ -18,8 +20,11 @@
 //! - No generated fixture, weight, or scenario is committed; the generator
 //!   produces values that callers persist outside Git by content identity.
 
+mod bundle;
+
 use std::num::NonZeroU32;
 
+pub use bundle::{MaterializeError, materialize};
 use inferspec_schema::{CaseSpec, DenseLlamaGqaV0Input, ModelSpec, ScenarioSpec, TensorSpec};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::{RngCore, SeedableRng};
@@ -30,19 +35,56 @@ pub const RNG_ALGORITHM: &str = "rand_chacha::ChaCha8Rng";
 /// The generator format version recorded in provenance.
 pub const GENERATOR_VERSION: u32 = 0;
 
+/// Errors returned when a caller supplies an incomplete or overlong choice
+/// sequence to one of the custom-choice generation APIs.
+///
+/// These errors describe only the mechanics of consuming the supplied slice.
+/// They do not make any provenance, admission, or fault-evidence claim about
+/// the origin of the choices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ChoiceReplayError {
+    /// Generation requested a choice at `position`, but the supplied slice
+    /// contained only `provided` choices.
+    #[error("choice sequence underflow at position {position}: provided {provided} choices")]
+    ChoiceUnderflow {
+        /// Zero-based position of the first choice that was requested but not
+        /// supplied.
+        position: usize,
+        /// Number of choices supplied by the caller.
+        provided: usize,
+    },
+    /// Generation completed after consuming only `consumed` choices from the
+    /// `provided` choices in the caller's slice.
+    #[error("choice sequence has trailing choices: consumed {consumed}, provided {provided}")]
+    TrailingChoices {
+        /// Number of choices consumed by the generator.
+        consumed: usize,
+        /// Number of choices supplied by the caller.
+        provided: usize,
+    },
+}
+
 /// A flat, reducible sequence of fixed-width choices that drives all generation.
 ///
-/// Each entry is a `u64` drawn from the pinned `ChaCha8Rng`.  The sequence is
-/// deliberately flat (not a tree) so a future reducer can shrink individual
-/// choices without restructuring.  The generator never samples `usize`.
+/// A sequence created with [`ChoiceSequence::from_seed`] records each `u64`
+/// drawn from the pinned [`RNG_ALGORITHM`] stream. The custom-choice methods
+/// on [`Generator`] use the same flat representation for caller-supplied
+/// values, which need not be draws from that stream. In either case, the
+/// sequence is deliberately flat (not a tree) so a future reducer can shrink
+/// individual choices without restructuring. The generator never samples
+/// `usize`.
 ///
-/// The live RNG is stored internally so each draw is O(1).  The full choice
-/// history is retained for reproducibility and future reduction.
+/// The live seeded RNG is stored internally so each draw is O(1). The full
+/// consumed choice history is retained for reproducibility and future
+/// reduction. A sequence's `seed` is its origin-seed label: for seeded
+/// generation it initializes the RNG, while custom-choice generation may
+/// retain the same label for values supplied by a reducer. It is not, by
+/// itself, proof of provenance or admission.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChoiceSequence {
-    /// The exact seed, recorded for provenance and replay.
+    /// The origin seed associated with this sequence.
     seed: u64,
-    /// The live pinned RNG, advanced in place on each draw.
+    /// The live pinned RNG, advanced in place on each seeded draw.
     rng: ChaCha8Rng,
     /// Every consumed choice, in order, for reduction and reproducibility.
     choices: Vec<u64>,
@@ -59,7 +101,7 @@ impl ChoiceSequence {
         }
     }
 
-    /// Returns the exact seed.
+    /// Returns the origin-seed label.
     #[must_use]
     pub const fn seed(&self) -> u64 {
         self.seed
@@ -70,42 +112,116 @@ impl ChoiceSequence {
     pub fn choices(&self) -> &[u64] {
         &self.choices
     }
+}
 
-    /// Draws one fixed-width `u64` from the pinned RNG and records it.
+/// A borrowed cursor over caller-supplied choices.
+///
+/// The input remains borrowed for the duration of generation; only consumed
+/// values are copied into the returned fixture's retained sequence. This is
+/// important for rejecting overlong reducer candidates without retaining or
+/// copying their unused tail.
+#[derive(Debug)]
+struct SuppliedChoiceSequence<'a> {
+    values: &'a [u64],
+    cursor: usize,
+    choices: Vec<u64>,
+    failure: Option<ChoiceReplayError>,
+}
+
+impl<'a> SuppliedChoiceSequence<'a> {
+    fn new(values: &'a [u64]) -> Self {
+        Self {
+            values,
+            cursor: 0,
+            choices: Vec::new(),
+            failure: None,
+        }
+    }
+}
+
+/// Common choice consumption used by seeded and supplied generation.
+trait ChoiceInput {
+    /// Draws one fixed-width choice, recording it when available.
+    fn draw(&mut self) -> u64;
+
+    /// Finishes generation and returns the consumed choices after enforcing
+    /// the input's exact-consumption contract.
+    fn finish(self) -> Result<Vec<u64>, ChoiceReplayError>
+    where
+        Self: Sized;
+
+    /// Draws and maps a choice into `[0, bound)` using rejection-free modulo.
+    /// The caller guarantees that `bound` is nonzero.
+    fn draw_in(&mut self, bound: u64) -> u64 {
+        self.draw() % bound
+    }
+}
+
+impl ChoiceInput for ChoiceSequence {
     fn draw(&mut self) -> u64 {
         let value = self.rng.next_u64();
         self.choices.push(value);
         value
     }
 
-    /// Draws and maps a choice into a closed range `[0, bound)` using rejection-free
-    /// modulo.  `bound` must be nonzero; the caller ensures this.
-    fn draw_in(&mut self, bound: u64) -> u64 {
-        self.draw() % bound
+    fn finish(self) -> Result<Vec<u64>, ChoiceReplayError> {
+        Ok(self.choices)
     }
 }
 
-/// One of the five seeded-fault classes required by Gate A item 5.
+impl ChoiceInput for SuppliedChoiceSequence<'_> {
+    fn draw(&mut self) -> u64 {
+        let position = self.cursor;
+        let Some(value) = self.values.get(position).copied() else {
+            if self.failure.is_none() {
+                self.failure = Some(ChoiceReplayError::ChoiceUnderflow {
+                    position,
+                    provided: self.values.len(),
+                });
+            }
+            return 0;
+        };
+        self.cursor += 1;
+        self.choices.push(value);
+        value
+    }
+
+    fn finish(self) -> Result<Vec<u64>, ChoiceReplayError> {
+        if let Some(error) = self.failure {
+            return Err(error);
+        }
+        if self.cursor != self.values.len() {
+            return Err(ChoiceReplayError::TrailingChoices {
+                consumed: self.cursor,
+                provided: self.values.len(),
+            });
+        }
+        Ok(self.choices)
+    }
+}
+
+/// Stable labels for provisional deterministic source-weight perturbations.
 ///
-/// Each fault has a clean negative-control counterpart: the same model and
-/// scenario without the fault applied.  The fault is a deterministic
-/// transformation of the source weights, not a change to the model or scenario.
+/// Each perturbation has a clean counterpart: the same model, scenario, and
+/// base weight bytes generated from the same seed.  The current implementation
+/// only changes bytes in one selected tensor; it does not alter runtime
+/// execution semantics and must not be treated as Gate A item-5 evidence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FaultKind {
-    /// `RoPE` position indexing is corrupted by shifting position indices.
+    /// A provisional sign inversion of every value in the selected tensor.
     RopePosition,
-    /// Causal attention masking is corrupted by flipping the mask.
+    /// A provisional zeroing of every value in the selected tensor.
     AttentionMask,
-    /// A weight matrix is transposed relative to its expected shape.
+    /// A provisional deterministic reversal of values in the selected tensor.
     WeightTransposition,
-    /// KV-cache position advance is corrupted by offsetting the position.
+    /// A provisional cyclic shift of values in the selected tensor.
     KvPositionAdvance,
-    /// A tensor is zeroed (omitted) rather than carrying its generated values.
+    /// A provisional negative-zero fill of the selected tensor.
     TensorOmission,
 }
 
 impl FaultKind {
-    /// Returns the five fault classes in canonical order.
+    /// Returns the five provisional perturbation labels in canonical order.
     #[must_use]
     pub const fn all() -> [FaultKind; 5] {
         [
@@ -117,7 +233,7 @@ impl FaultKind {
         ]
     }
 
-    /// Returns the stable canonical name for provenance.
+    /// Returns the stable canonical string for this provisional label.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -130,18 +246,25 @@ impl FaultKind {
     }
 }
 
-/// A generated model with its source weights and optional fault.
+/// A generated model with its source weights and optional perturbation label.
 #[derive(Debug, Clone)]
 pub struct GeneratedFixture {
+    seed: u64,
     model: ModelSpec,
     scenario: ScenarioSpec,
     weights: Vec<u8>,
     fault: Option<FaultKind>,
     fault_tensor_index: Option<u64>,
-    choice_count: usize,
+    choice_sequence: Vec<u64>,
 }
 
 impl GeneratedFixture {
+    /// Returns the exact seed that produced this fixture.
+    #[must_use]
+    pub const fn seed(&self) -> u64 {
+        self.seed
+    }
+
     /// Returns the validated model specification.
     #[must_use]
     pub const fn model(&self) -> &ModelSpec {
@@ -160,13 +283,13 @@ impl GeneratedFixture {
         &self.weights
     }
 
-    /// Returns the applied fault, if any.
+    /// Returns the applied provisional source-weight perturbation label, if any.
     #[must_use]
     pub const fn fault(&self) -> Option<FaultKind> {
         self.fault
     }
 
-    /// Returns the index of the tensor targeted by the fault, if applicable.
+    /// Returns the index of the tensor targeted by the perturbation, if applicable.
     #[must_use]
     pub const fn fault_tensor_index(&self) -> Option<u64> {
         self.fault_tensor_index
@@ -175,7 +298,16 @@ impl GeneratedFixture {
     /// Returns the number of choices consumed during generation.
     #[must_use]
     pub const fn choice_count(&self) -> usize {
-        self.choice_count
+        self.choice_sequence.len()
+    }
+
+    /// Returns the exact ordered fixed-width choices consumed during generation.
+    ///
+    /// This sequence is descriptive replay/reduction input. Its values do not
+    /// establish a fault verdict or candidate-runtime behavior.
+    #[must_use]
+    pub fn choice_sequence(&self) -> &[u64] {
+        &self.choice_sequence
     }
 
     /// Returns the validated model-scenario binding.
@@ -192,7 +324,7 @@ impl GeneratedFixture {
 /// Constrained dimension bounds for the v0 generator.
 ///
 /// These bounds keep generated models small enough for fast local execution
-/// while exercising the structural variation needed by Gate A.
+/// while exercising the structural variation needed by the campaign.
 struct DimensionBounds {
     /// Candidate hidden sizes, all even and divisible by common head counts.
     hidden_sizes: &'static [u32],
@@ -250,51 +382,131 @@ impl Generator {
     ///
     /// The generation is deterministic: the same seed always produces the same
     /// model, weights, and scenario.
+    ///
+    /// # Panics
+    ///
+    /// This panics only if the pinned seeded generator violates its internal
+    /// exact-consumption invariant, which cannot occur for the supported v0
+    /// bounds.
     #[must_use]
     pub fn generate(&self, seed: u64) -> GeneratedFixture {
-        let mut choices = ChoiceSequence::from_seed(seed);
-        let model = self.generate_model(&mut choices);
-        let scenario = self.generate_scenario(&mut choices, &model);
-        let weights = Self::generate_weights(&model, &mut choices, None);
-        let choice_count = choices.choices().len();
-        GeneratedFixture {
-            model,
-            scenario,
-            weights,
-            fault: None,
-            fault_tensor_index: None,
-            choice_count,
-        }
+        self.generate_from_sequence(seed, ChoiceSequence::from_seed(seed), None)
+            .expect("seeded choice sequence cannot underflow or leave trailing choices")
     }
 
-    /// Generates one faulted fixture from a seed.
+    /// Generates one clean fixture from an explicitly supplied choice
+    /// sequence.
     ///
-    /// The faulted fixture shares the same model and scenario as the clean
-    /// fixture generated from the same seed, but its source weights are
-    /// transformed by the specified fault.  This produces the clean/faulted
-    /// pair required by Gate A item 5.
+    /// `origin_seed` is retained as the fixture's origin seed, but the values
+    /// in `choices` are consumed directly and need not be the
+    /// [`RNG_ALGORITHM`] stream for that seed. This API is generation and
+    /// reduction plumbing only; a successful result does not establish
+    /// provenance, admission, or fault evidence. Every supplied choice must
+    /// be consumed exactly once. In particular, changing an early dimension
+    /// choice can change the number of later scenario or weight choices, so a
+    /// reducer must explicitly trim or extend its candidate sequence.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChoiceReplayError::ChoiceUnderflow`] when generation needs a
+    /// value that is not present, or [`ChoiceReplayError::TrailingChoices`]
+    /// when values remain after generation completes.
+    pub fn generate_from_choices(
+        &self,
+        origin_seed: u64,
+        choices: &[u64],
+    ) -> Result<GeneratedFixture, ChoiceReplayError> {
+        self.generate_from_sequence(origin_seed, SuppliedChoiceSequence::new(choices), None)
+    }
+
+    /// Generates one provisionally perturbed fixture from a seed.
+    ///
+    /// The perturbed fixture shares the same model and scenario as the clean
+    /// fixture generated from the same seed.  Its base weights are generated
+    /// on the identical RNG stream; one target-selection draw is then consumed
+    /// and the selected tensor receives the named source-weight perturbation.
+    /// The result is plumbing for reproducible pairs, not a semantic runtime
+    /// fault and not Gate A item-5 evidence.
+    ///
+    /// # Panics
+    ///
+    /// This panics only if the pinned seeded generator violates its internal
+    /// exact-consumption invariant, which cannot occur for the supported v0
+    /// bounds.
     #[must_use]
     pub fn generate_faulted(&self, seed: u64, fault: FaultKind) -> GeneratedFixture {
-        let mut choices = ChoiceSequence::from_seed(seed);
+        self.generate_from_sequence(seed, ChoiceSequence::from_seed(seed), Some(fault))
+            .expect("seeded choice sequence cannot underflow or leave trailing choices")
+    }
+
+    /// Generates one provisionally perturbed fixture from an explicitly
+    /// supplied choice sequence.
+    ///
+    /// `origin_seed` is retained as the fixture's origin seed, but the values
+    /// in `choices` are consumed directly and need not be the
+    /// [`RNG_ALGORITHM`] stream for that seed. This API is generation and
+    /// reduction plumbing only; a successful result does not establish
+    /// provenance, admission, or semantic fault evidence. Every supplied
+    /// choice, including the final target-selection choice, must be consumed
+    /// exactly once. Changing an early dimension or scenario choice can
+    /// change the sequence length, so a reducer must explicitly trim or extend
+    /// its candidate before retrying.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ChoiceReplayError::ChoiceUnderflow`] when generation needs a
+    /// value that is not present, or [`ChoiceReplayError::TrailingChoices`]
+    /// when values remain after generation completes.
+    pub fn generate_faulted_from_choices(
+        &self,
+        origin_seed: u64,
+        fault: FaultKind,
+        choices: &[u64],
+    ) -> Result<GeneratedFixture, ChoiceReplayError> {
+        self.generate_from_sequence(
+            origin_seed,
+            SuppliedChoiceSequence::new(choices),
+            Some(fault),
+        )
+    }
+
+    /// Runs the common generation implementation for seeded and supplied
+    /// choices. The seeded public methods unwrap only because that source is
+    /// infinite and cannot produce a replay-consumption error.
+    fn generate_from_sequence<C: ChoiceInput>(
+        &self,
+        seed: u64,
+        mut choices: C,
+        fault: Option<FaultKind>,
+    ) -> Result<GeneratedFixture, ChoiceReplayError> {
         let model = self.generate_model(&mut choices);
         let scenario = self.generate_scenario(&mut choices, &model);
-        let fault_tensor_index = Self::select_fault_tensor(&mut choices, &model);
-        let weights =
-            Self::generate_weights(&model, &mut choices, Some((fault, fault_tensor_index)));
-        let choice_count = choices.choices().len();
-        GeneratedFixture {
+        let (weights, fault_tensor_index) = if let Some(fault) = fault {
+            let mut values = Self::generate_weight_values(&model, &mut choices);
+            // Keep target selection after all base-weight draws. This
+            // guarantees that clean and faulted generation share exactly the
+            // same model, scenario, and unperturbed weight stream.
+            let fault_tensor_index = Self::select_fault_tensor(&mut choices, &model);
+            apply_provisional_weight_perturbation(&model, &mut values, fault, fault_tensor_index);
+            (Self::serialize_weights(&values), Some(fault_tensor_index))
+        } else {
+            (Self::generate_weights(&model, &mut choices), None)
+        };
+        let choice_sequence = choices.finish()?;
+        Ok(GeneratedFixture {
+            seed,
             model,
             scenario,
             weights,
-            fault: Some(fault),
-            fault_tensor_index: Some(fault_tensor_index),
-            choice_count,
-        }
+            fault,
+            fault_tensor_index,
+            choice_sequence,
+        })
     }
 
     /// Generates a valid model by constructing dimensions that satisfy all
     /// `ModelSpec` validation rules.
-    fn generate_model(&self, choices: &mut ChoiceSequence) -> ModelSpec {
+    fn generate_model<C: ChoiceInput>(&self, choices: &mut C) -> ModelSpec {
         let hidden = Self::pick(choices, self.bounds.hidden_sizes);
         let query_heads = Self::pick_divisor(choices, hidden, self.bounds.query_heads);
         let head_dim = hidden / query_heads;
@@ -320,7 +532,18 @@ impl Generator {
             query_head_count: query_heads,
             kv_head_count: kv_heads,
             intermediate_size: intermediate,
-            rms_norm_epsilon: 1e-5,
+            // f32-exact RMSNorm epsilon. The stock Candle adapter requires
+            // `rms_norm_epsilon` and `rope_theta` to satisfy exact `f64 -> f32
+            // -> f64` round-trip equality (Candle narrows both to f32 in its CPU
+            // kernels; a non-exact value would be silently rounded, corrupting
+            // cross-engine comparison). See decisions/candle-stock-spike.md
+            // §"Both `rope_theta` and `rms_norm_epsilon` must satisfy exact
+            // `f64 -> f32 -> f64` round-trip equality." `2f64.powi(-10)` =
+            // 0.0009765625 is a canonical finite binary64 value (per
+            // decisions/v0-mathematical-profile.md R10) that is also exactly
+            // representable in binary32, so both the f64 reference evaluator
+            // and the f32 Candle engine accept it without narrowing.
+            rms_norm_epsilon: 2f64.powi(-10),
             rope_theta: 10_000.0,
             tied_embeddings: tied,
         };
@@ -329,7 +552,11 @@ impl Generator {
     }
 
     /// Generates a valid scenario that fits within the model's context window.
-    fn generate_scenario(&self, choices: &mut ChoiceSequence, model: &ModelSpec) -> ScenarioSpec {
+    fn generate_scenario<C: ChoiceInput>(
+        &self,
+        choices: &mut C,
+        model: &ModelSpec,
+    ) -> ScenarioSpec {
         let max_context = model.context_length();
         let is_decode = choices.draw().is_multiple_of(2);
         if is_decode {
@@ -360,13 +587,14 @@ impl Generator {
     /// Generates deterministic little-endian f32 source weights for the model.
     ///
     /// Weights are drawn from a small, finite, reproducible set so that the
-    /// reference forward pass produces deterministic, finite logits.  When a
-    /// fault is specified, the indicated tensor is corrupted.
-    fn generate_weights(
-        model: &ModelSpec,
-        choices: &mut ChoiceSequence,
-        fault: Option<(FaultKind, u64)>,
-    ) -> Vec<u8> {
+    /// reference forward pass produces deterministic, finite logits.
+    fn generate_weights<C: ChoiceInput>(model: &ModelSpec, choices: &mut C) -> Vec<u8> {
+        let values = Self::generate_weight_values(model, choices);
+        Self::serialize_weights(&values)
+    }
+
+    /// Generates the finite f32 values that make up the source weights.
+    fn generate_weight_values<C: ChoiceInput>(model: &ModelSpec, choices: &mut C) -> Vec<f32> {
         let param_count = model.parameter_count();
         let element_count = usize::try_from(param_count).expect("parameter count fits usize");
         let mut values: Vec<f32> = Vec::with_capacity(element_count);
@@ -380,27 +608,27 @@ impl Generator {
             values.push(value);
         }
 
-        // Apply fault if requested.
-        if let Some((fault_kind, tensor_index)) = fault {
-            apply_fault(model, &mut values, fault_kind, tensor_index);
-        }
+        values
+    }
 
+    /// Serializes f32 values as little-endian bytes.
+    fn serialize_weights(values: &[f32]) -> Vec<u8> {
         // Serialize as little-endian f32 bytes.
-        let mut bytes = Vec::with_capacity(element_count * 4);
-        for value in &values {
+        let mut bytes = Vec::with_capacity(values.len() * 4);
+        for value in values {
             bytes.extend_from_slice(&value.to_bits().to_le_bytes());
         }
         bytes
     }
 
-    /// Selects which tensor index a fault targets.
-    fn select_fault_tensor(choices: &mut ChoiceSequence, model: &ModelSpec) -> u64 {
+    /// Selects which tensor index a provisional perturbation targets.
+    fn select_fault_tensor<C: ChoiceInput>(choices: &mut C, model: &ModelSpec) -> u64 {
         let total_tensors = model.expected_tensors().count() as u64;
         choices.draw_in(total_tensors)
     }
 
     /// Generates a nonempty token sequence within the vocabulary.
-    fn generate_tokens(choices: &mut ChoiceSequence, count: u32, vocab_size: u32) -> Vec<u32> {
+    fn generate_tokens<C: ChoiceInput>(choices: &mut C, count: u32, vocab_size: u32) -> Vec<u32> {
         let count = count.max(1);
         (0..count)
             .map(|_| u32::try_from(choices.draw_in(u64::from(vocab_size))).expect("vocab fits u32"))
@@ -408,13 +636,13 @@ impl Generator {
     }
 
     /// Picks one value from a closed slice using a fixed-width draw.
-    fn pick(choices: &mut ChoiceSequence, options: &[u32]) -> u32 {
+    fn pick<C: ChoiceInput>(choices: &mut C, options: &[u32]) -> u32 {
         let idx = choices.draw_in(options.len() as u64);
         options[usize::try_from(idx).expect("index fits usize")]
     }
 
     /// Picks a value from `options` that divides `target` evenly.
-    fn pick_divisor(choices: &mut ChoiceSequence, target: u32, options: &[u32]) -> u32 {
+    fn pick_divisor<C: ChoiceInput>(choices: &mut C, target: u32, options: &[u32]) -> u32 {
         let divisors: Vec<u32> = options
             .iter()
             .copied()
@@ -429,7 +657,7 @@ impl Generator {
     }
 
     /// Picks a value from `options` that is a multiple of `target`.
-    fn pick_multiple(choices: &mut ChoiceSequence, target: u32, options: &[u32]) -> u32 {
+    fn pick_multiple<C: ChoiceInput>(choices: &mut C, target: u32, options: &[u32]) -> u32 {
         let multiples: Vec<u32> = options
             .iter()
             .copied()
@@ -450,12 +678,17 @@ impl Default for Generator {
     }
 }
 
-/// Applies a seeded fault to the source-weight values.
+/// Applies a provisional source-weight perturbation to one tensor.
 ///
-/// Each fault targets a specific tensor and corrupts it deterministically.
-/// The corruption is designed to be detectable by the oracle's differential
-/// comparison while remaining a valid (non-NaN, non-Inf) weight pattern.
-fn apply_fault(model: &ModelSpec, values: &mut [f32], fault: FaultKind, tensor_index: u64) {
+/// These operations intentionally operate only on the serialized source
+/// values.  They are deterministic and finite, but do not model the runtime
+/// semantics suggested by their public labels.
+fn apply_provisional_weight_perturbation(
+    model: &ModelSpec,
+    values: &mut [f32],
+    fault: FaultKind,
+    tensor_index: u64,
+) {
     let tensors: Vec<TensorSpec> = model.expected_tensors().collect();
     let Ok(index) = usize::try_from(tensor_index) else {
         return;
@@ -488,52 +721,60 @@ fn apply_fault(model: &ModelSpec, values: &mut [f32], fault: FaultKind, tensor_i
         return;
     }
 
+    let slice = &mut values[offset..offset + element_count];
+    let original = slice.to_vec();
+
     match fault {
-        FaultKind::TensorOmission => {
-            // Zero out the entire target tensor.
-            for value in &mut values[offset..offset + element_count] {
-                *value = 0.0;
-            }
-        }
         FaultKind::RopePosition => {
-            // Corrupt RoPE-sensitive weights by negating q_proj or k_proj values.
-            // This shifts the effective position encoding.
-            for value in &mut values[offset..offset + element_count] {
+            // Provisional source perturbation: negate the target tensor.
+            for value in slice.iter_mut() {
                 *value = -*value;
             }
         }
         FaultKind::AttentionMask => {
-            // Corrupt attention by zeroing o_proj (output projection),
-            // which breaks the attention output path.
-            for value in &mut values[offset..offset + element_count] {
+            // Provisional source perturbation: fill the target tensor with
+            // positive-zero bits.
+            for value in slice.iter_mut() {
                 *value = 0.0;
             }
         }
+        FaultKind::TensorOmission => {
+            // Provisional source perturbation: fill the target tensor with
+            // negative-zero bits.  This remains distinct from the mask label
+            // in content identity while making no semantic omission claim.
+            for value in slice.iter_mut() {
+                *value = -0.0;
+            }
+        }
         FaultKind::WeightTransposition => {
-            // Transpose the tensor by reversing element order within each row.
-            // For a 2D tensor [rows, cols], swap rows and columns conceptually
-            // by reversing the flat layout.
+            // Provisional source perturbation: reverse each row of a 2D tensor,
+            // or the complete flat tensor for another rank.  This is not a
+            // shape-changing matrix transpose.
             if spec.shape().len() == 2 {
                 let rows = usize::try_from(spec.shape()[0]).unwrap_or(1);
                 let cols = usize::try_from(spec.shape()[1]).unwrap_or(1);
-                let slice = &mut values[offset..offset + element_count];
                 for r in 0..rows {
                     let row_start = r * cols;
                     slice[row_start..row_start + cols].reverse();
                 }
+            } else {
+                slice.reverse();
             }
         }
         FaultKind::KvPositionAdvance => {
-            // Corrupt KV-cache by shifting k_proj or v_proj values by one position.
-            // This simulates a position-advance bug.
-            if element_count > 1 {
-                let last = values[offset + element_count - 1];
-                for i in (offset + 1..offset + element_count).rev() {
-                    values[i] = values[i - 1];
-                }
-                values[offset] = last;
-            }
+            // Provisional source perturbation: rotate the target tensor by one
+            // element.  This does not alter any runtime KV-cache position.
+            slice.rotate_right(1);
         }
+    }
+
+    // The generated palette is nonzero, but keep the perturbation contract
+    // explicit even if the palette or selection policy changes later: every
+    // valid target must differ from its clean counterpart.
+    if slice == original.as_slice()
+        && let Some(first) = slice.first_mut()
+    {
+        *first = -*first;
     }
 }
 
@@ -541,6 +782,31 @@ fn apply_fault(model: &ModelSpec, values: &mut [f32], fault: FaultKind, tensor_i
 mod tests {
     use super::*;
     use inferspec_schema::ScenarioKind;
+
+    fn tensor_byte_range(model: &ModelSpec, tensor_index: u64) -> std::ops::Range<usize> {
+        let mut element_offset = 0_usize;
+        for (index, tensor) in model.expected_tensors().enumerate() {
+            let element_count: usize = tensor
+                .shape()
+                .iter()
+                .map(|dimension| usize::try_from(*dimension).expect("dimension fits usize"))
+                .product();
+            if u64::try_from(index).expect("tensor index fits u64") == tensor_index {
+                return element_offset * 4..(element_offset + element_count) * 4;
+            }
+            element_offset += element_count;
+        }
+        panic!("tensor index {tensor_index} is out of range");
+    }
+
+    fn replay_target_and_choice_count(generator: &Generator, seed: u64) -> (u64, usize) {
+        let mut choices = ChoiceSequence::from_seed(seed);
+        let model = generator.generate_model(&mut choices);
+        let _scenario = generator.generate_scenario(&mut choices, &model);
+        let _values = Generator::generate_weight_values(&model, &mut choices);
+        let target = Generator::select_fault_tensor(&mut choices, &model);
+        (target, choices.choices().len())
+    }
 
     #[test]
     fn same_seed_produces_same_clean_fixture() {
@@ -550,7 +816,7 @@ mod tests {
         assert_eq!(a.model(), b.model());
         assert_eq!(a.scenario(), b.scenario());
         assert_eq!(a.weights(), b.weights());
-        assert_eq!(a.choice_count(), b.choice_count);
+        assert_eq!(a.choice_sequence(), b.choice_sequence());
     }
 
     #[test]
@@ -586,31 +852,65 @@ mod tests {
     }
 
     #[test]
-    fn faulted_fixture_shares_model_and_scenario_with_clean() {
+    fn perturbed_fixture_pairs_preserve_base_bytes_outside_target() {
         let generator = Generator::new();
-        let clean = generator.generate(99);
-        for fault in FaultKind::all() {
-            let faulted = generator.generate_faulted(99, fault);
-            assert_eq!(clean.model(), faulted.model());
-            assert_eq!(clean.scenario(), faulted.scenario());
-            assert_eq!(faulted.fault(), Some(fault));
-            // Weights must differ (the fault corrupts something).
-            assert_ne!(
-                clean.weights(),
-                faulted.weights(),
-                "fault {fault:?} did not change weights"
-            );
+        for seed in 0..16 {
+            let clean = generator.generate(seed);
+            let (expected_target, expected_choice_count) =
+                replay_target_and_choice_count(&generator, seed);
+            assert_eq!(expected_choice_count, clean.choice_count() + 1);
+
+            for fault in FaultKind::all() {
+                let faulted = generator.generate_faulted(seed, fault);
+                assert_eq!(clean.model(), faulted.model());
+                assert_eq!(clean.scenario(), faulted.scenario());
+                assert_eq!(faulted.fault(), Some(fault));
+                assert_eq!(faulted.fault_tensor_index(), Some(expected_target));
+                assert_eq!(faulted.choice_count(), expected_choice_count);
+                assert_eq!(
+                    clean.choice_sequence(),
+                    &faulted.choice_sequence()[..faulted.choice_count() - 1],
+                    "seed {seed} label {fault:?} changed the base choice sequence"
+                );
+
+                let target = tensor_byte_range(clean.model(), expected_target);
+                assert_eq!(
+                    &clean.weights()[..target.start],
+                    &faulted.weights()[..target.start],
+                    "seed {seed} label {fault:?} changed bytes before target tensor"
+                );
+                assert_eq!(
+                    &clean.weights()[target.end..],
+                    &faulted.weights()[target.end..],
+                    "seed {seed} label {fault:?} changed bytes after target tensor"
+                );
+                assert_ne!(
+                    &clean.weights()[target.clone()],
+                    &faulted.weights()[target],
+                    "seed {seed} label {fault:?} did not change target tensor bytes"
+                );
+            }
         }
     }
 
     #[test]
-    fn same_seed_and_fault_produces_same_faulted_fixture() {
+    fn same_seed_and_label_produces_same_perturbed_fixture() {
         let generator = Generator::new();
-        let fault = FaultKind::TensorOmission;
-        let a = generator.generate_faulted(7, fault);
-        let b = generator.generate_faulted(7, fault);
-        assert_eq!(a.weights(), b.weights());
-        assert_eq!(a.fault_tensor_index(), b.fault_tensor_index());
+        for fault in FaultKind::all() {
+            let a = generator.generate_faulted(7, fault);
+            let b = generator.generate_faulted(7, fault);
+            assert_eq!(a.weights(), b.weights());
+            assert_eq!(a.fault_tensor_index(), b.fault_tensor_index());
+            assert_eq!(a.choice_count(), b.choice_count());
+        }
+    }
+
+    #[test]
+    fn provisional_labels_with_distinct_transforms_do_not_collapse_identity_bytes() {
+        let generator = Generator::new();
+        let mask = generator.generate_faulted(7, FaultKind::AttentionMask);
+        let omission = generator.generate_faulted(7, FaultKind::TensorOmission);
+        assert_ne!(mask.weights(), omission.weights());
     }
 
     #[test]
@@ -630,7 +930,134 @@ mod tests {
         assert!(fixture.choice_count() > 0);
         // Regenerating from the same seed must produce the same choices.
         let again = generator.generate(123);
-        assert_eq!(fixture.choice_count(), again.choice_count());
+        assert_eq!(fixture.choice_sequence(), again.choice_sequence());
+    }
+
+    fn assert_same_fixture(expected: &GeneratedFixture, actual: &GeneratedFixture) {
+        assert_eq!(expected.seed(), actual.seed());
+        assert_eq!(expected.model(), actual.model());
+        assert_eq!(expected.scenario(), actual.scenario());
+        assert_eq!(expected.weights(), actual.weights());
+        assert_eq!(expected.fault(), actual.fault());
+        assert_eq!(expected.fault_tensor_index(), actual.fault_tensor_index());
+        assert_eq!(expected.choice_sequence(), actual.choice_sequence());
+    }
+
+    #[test]
+    fn supplied_clean_choices_replay_byte_identically_and_are_retained() {
+        let generator = Generator::new();
+        for seed in [0, 7, 42, 123, u64::MAX] {
+            let original = generator.generate(seed);
+            let replayed = generator
+                .generate_from_choices(seed, original.choice_sequence())
+                .expect("recorded clean choices replay exactly");
+            assert_same_fixture(&original, &replayed);
+        }
+    }
+
+    #[test]
+    fn supplied_faulted_choices_replay_byte_identically_for_every_label() {
+        let generator = Generator::new();
+        for fault in FaultKind::all() {
+            for seed in [0, 42] {
+                let original = generator.generate_faulted(seed, fault);
+                let replayed = generator
+                    .generate_faulted_from_choices(seed, fault, original.choice_sequence())
+                    .expect("recorded faulted choices replay exactly");
+                assert_same_fixture(&original, &replayed);
+            }
+        }
+    }
+
+    #[test]
+    fn supplied_choice_consumption_rejects_underflow_and_trailing_values() {
+        let generator = Generator::new();
+        let original = generator.generate(42);
+        let choices = original.choice_sequence();
+
+        let underflow = generator
+            .generate_from_choices(42, &choices[..choices.len() - 1])
+            .expect_err("truncated sequence must underflow");
+        assert_eq!(
+            underflow,
+            ChoiceReplayError::ChoiceUnderflow {
+                position: choices.len() - 1,
+                provided: choices.len() - 1,
+            }
+        );
+
+        let mut trailing_choices = choices.to_vec();
+        trailing_choices.push(0);
+        let trailing = generator
+            .generate_from_choices(42, &trailing_choices)
+            .expect_err("appended sequence value must be rejected");
+        assert_eq!(
+            trailing,
+            ChoiceReplayError::TrailingChoices {
+                consumed: choices.len(),
+                provided: trailing_choices.len(),
+            }
+        );
+    }
+
+    #[test]
+    fn supplied_faulted_choices_reject_truncation_at_final_target_draw() {
+        let generator = Generator::new();
+        let original = generator.generate_faulted(42, FaultKind::RopePosition);
+        let choices = original.choice_sequence();
+        let error = generator
+            .generate_faulted_from_choices(
+                42,
+                FaultKind::RopePosition,
+                &choices[..choices.len() - 1],
+            )
+            .expect_err("removing the target-selection choice must underflow");
+        assert_eq!(
+            error,
+            ChoiceReplayError::ChoiceUnderflow {
+                position: choices.len() - 1,
+                provided: choices.len() - 1,
+            }
+        );
+    }
+
+    #[test]
+    fn supplied_cursor_borrows_grossly_overlong_tail_without_retaining_it() {
+        let values = vec![0_u64; 1_000_000];
+        let supplied = SuppliedChoiceSequence::new(&values);
+        assert_eq!(supplied.values.as_ptr(), values.as_ptr());
+        assert_eq!(supplied.values.len(), values.len());
+        assert_eq!(supplied.choices.capacity(), 0);
+    }
+
+    #[test]
+    fn fixed_width_choice_mutations_are_valid_or_typed_replay_errors() {
+        let generator = Generator::new();
+        let original = generator.generate(42);
+        let choices = original.choice_sequence();
+
+        // These positions cover an early dimension, the scenario branch, a
+        // scenario token, and a weight value. The first two may alter the
+        // number of later choices, which is why exact-consumption errors are a
+        // valid outcome for a reducer candidate.
+        let positions = [0, 8, 11, choices.len() - 1];
+        for position in positions {
+            let mut mutated = choices.to_vec();
+            mutated[position] ^= u64::MAX;
+            match generator.generate_from_choices(42, &mutated) {
+                Ok(fixture) => {
+                    fixture
+                        .case_spec()
+                        .expect("successful custom choices remain schema-valid");
+                    assert_eq!(fixture.choice_sequence(), mutated.as_slice());
+                }
+                Err(error) => assert!(matches!(
+                    error,
+                    ChoiceReplayError::ChoiceUnderflow { .. }
+                        | ChoiceReplayError::TrailingChoices { .. }
+                )),
+            }
+        }
     }
 
     #[test]

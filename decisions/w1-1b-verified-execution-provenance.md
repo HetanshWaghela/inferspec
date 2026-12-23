@@ -13,7 +13,7 @@
 
 ## Context
 
-W1.1a's accepted source commit `a6b0a1c` records only request-scoped Rust ISA evidence: generic
+W1.1a's accepted source commit `1ee95ff` records only request-scoped Rust ISA evidence: generic
 root compilation, the fixed Apple Candle generic-plus-`+fp16` target lane, generic Candle host
 support, lockfile and hardware controls, the generic-only `gemm-f16`/`fullfp16` control, and
 three fresh same-engine Candle runs. Its reports are transient and are not provenance.
@@ -190,7 +190,7 @@ reviewed private-copy launch binding.
   source, executable/native/loader closure, and fixture eligibility before replay.
 - [`candle-stock-spike-aarch64-fp16-amendment.md`](candle-stock-spike-aarch64-fp16-amendment.md)
   assigns source, native closure, dispatch, FMA, and provenance to W1.1b or later.
-- `a6b0a1c` provides retained W1.1a source and controls, but no provenance artifact.
+- `1ee95ff` provides retained W1.1a source and controls, but no provenance artifact.
 - Existing `FixtureBundle` verifies fixed canonical provenance bytes; existing normalizer
   environment/dispatch digests are aggregate inputs, not a provenance parser.
 

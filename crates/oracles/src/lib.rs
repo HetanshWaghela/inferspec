@@ -1,5 +1,8 @@
 //! Scientific comparison oracles for `InferSpec`.
 
+pub mod calibration;
+pub mod metrics;
+
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -7,6 +10,17 @@ use std::fmt;
 
 use inferspec_normalize::{
     ExecutionContextId, NormalizedRun, ObservationAvailability, ObservationFamily, ProfileId,
+};
+
+pub use metrics::{
+    MarginToFlip, MarginValue, MetricError, MetricSide, Norm, SqnrMeasurement, SqnrValue,
+    TopKRankAgreement, margin_to_flip, sqnr, top_k_rank_agreement,
+};
+
+pub use calibration::{
+    CalibrationDerivationError, DerivedExactTieControl, DerivedNearTieControl, DerivedPairEvidence,
+    DerivedSameEngineEvidence, V0_TOP_K, derive_exact_tie_control, derive_near_tie_control,
+    derive_pair_evidence, derive_same_engine_evidence,
 };
 
 const PROFILE_SCHEMA: &str = "inferspec.comparison-profile";
@@ -246,22 +260,7 @@ impl RunEvidence for NormalizedRun {
     }
 
     fn final_logits(&self) -> Result<&[f64], TieClassificationError> {
-        let final_position = self
-            .committed_positions()
-            .checked_sub(1)
-            .ok_or(TieClassificationError::MissingFinalPosition)?;
-        let ObservationAvailability::Available(_) =
-            self.availability(ObservationFamily::FinalLogits)
-        else {
-            return Err(TieClassificationError::FinalLogitsUnavailable);
-        };
-        self.observations()
-            .find(|observation| {
-                observation.logical_point().family() == ObservationFamily::FinalLogits
-                    && observation.position_range().start() == final_position
-            })
-            .map(inferspec_normalize::CanonicalObservation::values)
-            .ok_or(TieClassificationError::FinalLogitsMissing)
+        extract_final_logits(self)
     }
 }
 
@@ -384,6 +383,36 @@ impl fmt::Display for TieClassificationError {
 }
 
 impl Error for TieClassificationError {}
+
+/// Extracts the mandatory final-logit vector from a normalized run.
+///
+/// This is the single policy-inert observation path used by exact-tie
+/// classification and calibration evidence builders. It does not compare the
+/// values, select a numerical rule, or issue a verdict.
+///
+/// # Errors
+///
+/// Returns [`TieClassificationError`] when the run has no evaluated position,
+/// does not advertise final logits, or omits the advertised final-position
+/// observation. Finite and nonempty validation remains the responsibility of
+/// the consuming operation so it can return the precise typed boundary error.
+pub fn extract_final_logits(run: &NormalizedRun) -> Result<&[f64], TieClassificationError> {
+    let final_position = run
+        .committed_positions()
+        .checked_sub(1)
+        .ok_or(TieClassificationError::MissingFinalPosition)?;
+    let ObservationAvailability::Available(_) = run.availability(ObservationFamily::FinalLogits)
+    else {
+        return Err(TieClassificationError::FinalLogitsUnavailable);
+    };
+    run.observations()
+        .find(|observation| {
+            observation.logical_point().family() == ObservationFamily::FinalLogits
+                && observation.position_range().start() == final_position
+        })
+        .map(inferspec_normalize::CanonicalObservation::values)
+        .ok_or(TieClassificationError::FinalLogitsMissing)
+}
 
 /// Classifies an exact top-logit tie at the final evaluated position.
 ///

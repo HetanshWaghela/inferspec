@@ -11,6 +11,9 @@ use crate::canonical_json::{self, CanonicalJsonError};
 const FIXTURE_CONTEXT: &str = "inferspec fixture identity v1";
 const PROFILE_CONTEXT: &str = "inferspec profile identity v1";
 const RUN_CONTEXT: &str = "inferspec run identity v1";
+const COMPARISON_WORKLOAD_CONTEXT: &str = "inferspec comparison workload identity v1";
+const COMPARISON_COMPUTE_PATH_CONTEXT: &str = "inferspec comparison compute-path identity v1";
+const COMPARISON_CALIBRATION_CONTEXT: &str = "inferspec comparison calibration identity v1";
 
 /// Failure to parse a canonical digest string.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -95,6 +98,21 @@ content_id!(
     RunId,
     RUN_CONTEXT,
     "Domain-separated identity of a complete canonical run record."
+);
+content_id!(
+    ComparisonWorkloadId,
+    COMPARISON_WORKLOAD_CONTEXT,
+    "Domain-separated identity of one comparison-calibration workload."
+);
+content_id!(
+    ComparisonComputePathId,
+    COMPARISON_COMPUTE_PATH_CONTEXT,
+    "Domain-separated identity of one workload-bound common comparison path."
+);
+content_id!(
+    ComparisonCalibrationId,
+    COMPARISON_CALIBRATION_CONTEXT,
+    "Domain-separated identity of a canonical comparison-calibration artifact."
 );
 
 /// Ordinary BLAKE3 digest of exact blob bytes.

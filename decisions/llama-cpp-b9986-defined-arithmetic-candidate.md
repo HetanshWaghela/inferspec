@@ -150,7 +150,7 @@ selected MSVC `.lib` archives, but `cl.exe` failed on upstream conversion warnin
 `29475731573` compiled the bridge with audited `/EHs` and correct `.lib` archives, then failed the
 final Rust link because `advapi32.lib` was absent from the manually linked static closure.
 
-Run `29477859607` at commit `2a57aed1770938eeab7c17ff678c5e511bcd903b` completed with seven green
+Run `29477859607` at commit `312eaff4d3f5d4770881f015be8b61252a678b3e` completed with seven green
 jobs and only the known UBSan job red. Windows job `87554683301` used clang-cl 20.1.8 targeting
 `x86_64-pc-windows-msvc`, passed the exact `.lib` archive contract and Advapi32 boundary test,
 linked without unresolved symbols or other `LNK` diagnostics, and passed the complete 36-test suite

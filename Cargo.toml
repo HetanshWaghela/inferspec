@@ -2,10 +2,12 @@
 resolver = "3"
 members = [
     "adapters/reference",
+    "crates/campaign",
     "crates/cli",
     "crates/closure",
     "crates/fixture",
     "crates/gen",
+    "crates/ground-truth",
     "crates/normalize",
     "crates/oracles",
     "crates/provenance",
@@ -23,6 +25,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.94"
 publish = false
+license = "Apache-2.0"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

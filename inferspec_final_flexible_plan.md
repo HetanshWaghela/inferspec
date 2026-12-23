@@ -7,7 +7,7 @@
 **Primary machine:** Apple Silicon MacBook; Linux/CUDA added only after the local thesis is proven  
 **Primary language:** Rust; thin engine-specific bridges only where unavoidable  
 **Human role:** architect, scientific decision-maker, disclosure owner  
-**Builder role:** low-cost coding agents executing machine-verifiable tasks  
+**Builder role:** contributors executing machine-verifiable tasks  
 **North-star outcome:** one previously unknown, maintainer-confirmed inference-engine bug, reduced to a small stock-build reproducer by a reusable system that has a demonstrably low negative-control alert rate
 
 ---
@@ -961,7 +961,7 @@ A commercial entity is not a requirement for project success.
 
 ---
 
-# Part III — Work design for human-supervised coding agents
+# Part III — Work design for supervised contributors
 
 ## 22. Task contract
 
@@ -1153,7 +1153,7 @@ A campaign that increases fixture count but worsens human triage cost is not pro
 | Engine versions drift | Replays disagree with original campaign | Pin source, binary digest, compiler, flags, and environment |
 | GPU expansion becomes expensive | Queue/cost dominates learning | Run targeted CUDA experiments, not blanket campaigns |
 | Security finding leaks | Parser crash or cross-request data exposure | Stop automation; private coordinated disclosure |
-| Agent-generated code expands scope | Large unrelated diffs | Reject task; split and reissue with stricter boundary |
+| A contribution expands scope | Large unrelated diffs | Reject task; split and reissue with stricter boundary |
 | Project becomes dashboard-first | UI work exceeds oracle/reducer work | Freeze presentation until repeated accepted bugs |
 | Standardization starts too early | Governance debates exceed usage | Return to implementation and evidence |
 

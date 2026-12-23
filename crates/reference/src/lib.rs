@@ -28,6 +28,496 @@ pub enum ReferenceError {
     /// Evaluation produced a non-finite value or invalid state.
     #[error("invalid reference evaluation: {0}")]
     InvalidEvaluation(String),
+    /// An opt-in mathematical reference fault plan is invalid for the model and scenario.
+    #[error("invalid reference fault: {0}")]
+    InvalidFault(#[from] ReferenceFaultError),
+}
+
+/// A typed failure while validating an opt-in mathematical reference fault.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum ReferenceFaultError {
+    /// The requested decoder layer does not exist for a `RoPE` fault.
+    #[error("RoPE fault layer {layer} is outside model layer count {layer_count}")]
+    LayerOutOfBounds {
+        /// Requested zero-based decoder layer.
+        layer: u32,
+        /// Number of decoder layers in the bound model.
+        layer_count: u32,
+    },
+    /// The requested position is not actually evaluated by the scenario.
+    #[error(
+        "RoPE fault position {position} is not among {evaluated_positions} evaluated positions"
+    )]
+    PositionNotEvaluated {
+        /// Requested zero-based execution position.
+        position: u32,
+        /// Number of positions the scenario actually evaluates.
+        evaluated_positions: u32,
+    },
+    /// A zero offset would leave the mathematical execution unchanged.
+    #[error("RoPE fault offset must be nonzero")]
+    ZeroOffset,
+    /// Computing the signed offset position overflowed.
+    #[error("RoPE fault position arithmetic overflowed")]
+    PositionArithmeticOverflow,
+    /// The offset position is outside the model context window.
+    #[error(
+        "RoPE fault offset position {shifted_position} is outside model context length {context_length}"
+    )]
+    ContextOutOfBounds {
+        /// Signed position after applying the requested offset.
+        shifted_position: i64,
+        /// Maximum number of positions supported by the bound model.
+        context_length: u32,
+    },
+    /// The requested decoder layer does not exist for a weight-transposition fault.
+    #[error("weight-transposition fault layer {layer} is outside model layer count {layer_count}")]
+    WeightLayerOutOfBounds {
+        /// Requested zero-based decoder layer.
+        layer: u32,
+        /// Number of decoder layers in the bound model.
+        layer_count: u32,
+    },
+    /// The requested position is not actually evaluated for a weight-transposition fault.
+    #[error(
+        "weight-transposition fault position {position} is not among {evaluated_positions} evaluated positions"
+    )]
+    WeightPositionNotEvaluated {
+        /// Requested zero-based execution position.
+        position: u32,
+        /// Number of positions the scenario actually evaluates.
+        evaluated_positions: u32,
+    },
+    /// The target query projection does not have two dimensions.
+    #[error("weight-transposition q_proj at layer {layer} must be rank-2, got rank {rank}")]
+    WeightProjectionRank {
+        /// Target zero-based decoder layer.
+        layer: u32,
+        /// Number of dimensions in the target projection.
+        rank: u32,
+    },
+    /// The target query projection is not square and therefore has no row-major transpose
+    /// under the v0 fault definition.
+    #[error("weight-transposition q_proj at layer {layer} must be square, got {rows}x{columns}")]
+    WeightProjectionNotSquare {
+        /// Target zero-based decoder layer.
+        layer: u32,
+        /// Number of rows in the target projection.
+        rows: u32,
+        /// Number of columns in the target projection.
+        columns: u32,
+    },
+    /// Computing the evaluated-position count overflowed before a fault was applied.
+    #[error("fault evaluated-position arithmetic overflowed")]
+    EvaluatedPositionsArithmeticOverflow,
+    /// The requested decoder layer does not exist for a KV-key position-advance fault.
+    #[error(
+        "KV-key position-advance fault layer {layer} is outside model layer count {layer_count}"
+    )]
+    KvKeyPositionAdvanceLayerOutOfBounds {
+        /// Requested zero-based decoder layer.
+        layer: u32,
+        /// Number of decoder layers in the bound model.
+        layer_count: u32,
+    },
+    /// The requested position is not actually evaluated for a KV-key position-advance fault.
+    #[error(
+        "KV-key position-advance fault position {position} is not among {evaluated_positions} evaluated positions"
+    )]
+    KvKeyPositionAdvancePositionNotEvaluated {
+        /// Requested zero-based execution position.
+        position: u32,
+        /// Number of positions the scenario actually evaluates.
+        evaluated_positions: u32,
+    },
+    /// A zero offset would leave the KV-key position unchanged.
+    #[error("KV-key position-advance fault offset must be nonzero")]
+    KvKeyPositionAdvanceZeroOffset,
+    /// Computing the signed KV-key position overflowed.
+    #[error("KV-key position-advance fault position arithmetic overflowed")]
+    KvKeyPositionAdvanceArithmeticOverflow,
+    /// The KV-key position after applying the offset is outside the model context window.
+    #[error(
+        "KV-key position-advance fault offset position {shifted_position} is outside model context length {context_length}"
+    )]
+    KvKeyPositionAdvanceContextOutOfBounds {
+        /// Signed key position after applying the requested offset.
+        shifted_position: i64,
+        /// Maximum number of positions supported by the bound model.
+        context_length: u32,
+    },
+    /// The requested decoder layer does not exist for an MLP-output contribution omission.
+    #[error(
+        "MLP-output contribution omission fault layer {layer} is outside model layer count {layer_count}"
+    )]
+    MlpOutputContributionOmissionLayerOutOfBounds {
+        /// Requested zero-based decoder layer.
+        layer: u32,
+        /// Number of decoder layers in the bound model.
+        layer_count: u32,
+    },
+    /// The requested position is not actually evaluated for an MLP-output contribution omission.
+    #[error(
+        "MLP-output contribution omission fault position {position} is not among {evaluated_positions} evaluated positions"
+    )]
+    MlpOutputContributionOmissionPositionNotEvaluated {
+        /// Requested zero-based execution position.
+        position: u32,
+        /// Number of positions the scenario actually evaluates.
+        evaluated_positions: u32,
+    },
+    /// The requested decoder layer does not exist for a self-only attention-mask fault.
+    #[error(
+        "attention self-only mask fault layer {layer} is outside model layer count {layer_count}"
+    )]
+    AttentionSelfOnlyMaskLayerOutOfBounds {
+        /// Requested zero-based decoder layer.
+        layer: u32,
+        /// Number of decoder layers in the bound model.
+        layer_count: u32,
+    },
+    /// The requested position is not actually evaluated for a self-only attention-mask fault.
+    #[error(
+        "attention self-only mask fault position {position} is not among {evaluated_positions} evaluated positions"
+    )]
+    AttentionSelfOnlyMaskPositionNotEvaluated {
+        /// Requested zero-based execution position.
+        position: u32,
+        /// Number of positions the scenario actually evaluates.
+        evaluated_positions: u32,
+    },
+}
+
+/// One opt-in, execution-level `RoPE` position perturbation.
+///
+/// This is mathematical reference ground truth only. It is intentionally not candidate
+/// detection/localization evidence and does not establish Gate A item 5 or 6.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RopePositionFault {
+    layer: u32,
+    position: u32,
+    offset: i64,
+}
+
+impl RopePositionFault {
+    /// Creates a fault targeting one zero-based decoder layer and evaluated position.
+    #[must_use]
+    pub const fn new(layer: u32, position: u32, offset: i64) -> Self {
+        Self {
+            layer,
+            position,
+            offset,
+        }
+    }
+
+    /// Returns the zero-based decoder layer.
+    #[must_use]
+    pub const fn layer(self) -> u32 {
+        self.layer
+    }
+
+    /// Returns the zero-based evaluated position.
+    #[must_use]
+    pub const fn position(self) -> u32 {
+        self.position
+    }
+
+    /// Returns the signed position offset.
+    #[must_use]
+    pub const fn offset(self) -> i64 {
+        self.offset
+    }
+}
+
+/// An extensible plan for opt-in mathematical reference faults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReferenceFaultPlan {
+    /// Pass an offset position to both query and key `RoPE` at one execution point.
+    RopePosition(RopePositionFault),
+    /// Evaluate one canonical query projection as its row-major transpose at one execution point.
+    WeightTransposition(WeightTranspositionFault),
+    /// Pass an offset position to only the key `RoPE` at one execution point.
+    KvKeyPositionAdvance(KvKeyPositionAdvanceFault),
+    /// Omit the MLP output contribution from the residual at one execution point.
+    MlpOutputContributionOmission(MlpOutputContributionOmissionFault),
+    /// Exclude prior cache keys from attention at one execution point.
+    AttentionSelfOnlyMask(AttentionSelfOnlyMaskFault),
+}
+
+impl ReferenceFaultPlan {
+    /// Wraps a [`RopePositionFault`] as a reference fault plan.
+    #[must_use]
+    pub const fn rope_position(fault: RopePositionFault) -> Self {
+        Self::RopePosition(fault)
+    }
+}
+
+impl From<RopePositionFault> for ReferenceFaultPlan {
+    fn from(fault: RopePositionFault) -> Self {
+        Self::rope_position(fault)
+    }
+}
+
+impl From<inferspec_schema::RopePositionFault> for RopePositionFault {
+    fn from(fault: inferspec_schema::RopePositionFault) -> Self {
+        Self::new(fault.layer(), fault.position(), fault.offset())
+    }
+}
+
+/// One opt-in, execution-level query-weight transposition.
+///
+/// At the selected `(layer, position)`, the scalar reference evaluates the canonical square
+/// query projection as its true row-major transpose. This changes only the query projection;
+/// key/value weights, `RoPE` position, cache coordinates, and every other query projection stay
+/// clean. The earliest possible affected observation is the original-coordinate
+/// `block[layer].q_post_rope`. This is mathematical ground truth only: an asymmetric matrix can
+/// still be observationally equivalent for an input in the transpose-difference nullspace, and
+/// a symmetric matrix is fully equivalent. It does not establish Gate A item 5 or 6, candidate
+/// visibility, or localization evidence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WeightTranspositionFault {
+    layer: u32,
+    position: u32,
+}
+
+impl WeightTranspositionFault {
+    /// Creates a fault targeting one zero-based decoder layer and evaluated position.
+    #[must_use]
+    pub const fn new(layer: u32, position: u32) -> Self {
+        Self { layer, position }
+    }
+
+    /// Returns the zero-based decoder layer.
+    #[must_use]
+    pub const fn layer(self) -> u32 {
+        self.layer
+    }
+
+    /// Returns the zero-based evaluated position.
+    #[must_use]
+    pub const fn position(self) -> u32 {
+        self.position
+    }
+}
+
+impl ReferenceFaultPlan {
+    /// Wraps a [`WeightTranspositionFault`] as a reference fault plan.
+    #[must_use]
+    pub const fn weight_transposition(fault: WeightTranspositionFault) -> Self {
+        Self::WeightTransposition(fault)
+    }
+}
+
+impl From<WeightTranspositionFault> for ReferenceFaultPlan {
+    fn from(fault: WeightTranspositionFault) -> Self {
+        Self::weight_transposition(fault)
+    }
+}
+
+/// One opt-in, execution-level key-only `RoPE` position perturbation.
+///
+/// At the selected `(layer, position)`, the query uses the canonical position while the key
+/// uses the checked offset position. The value projection, cache append index, observation
+/// coordinates, and every other scalar operation remain clean. The earliest possible affected
+/// observation is the original-coordinate `block[layer].k_post_rope`. This is mathematical
+/// ground truth only; it does not establish candidate visibility or Gate A item 5 or 6.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KvKeyPositionAdvanceFault {
+    layer: u32,
+    position: u32,
+    offset: i64,
+}
+
+impl KvKeyPositionAdvanceFault {
+    /// Creates a key-only position-advance fault at one evaluated point.
+    #[must_use]
+    pub const fn new(layer: u32, position: u32, offset: i64) -> Self {
+        Self {
+            layer,
+            position,
+            offset,
+        }
+    }
+
+    /// Returns the zero-based decoder layer.
+    #[must_use]
+    pub const fn layer(self) -> u32 {
+        self.layer
+    }
+
+    /// Returns the zero-based evaluated position.
+    #[must_use]
+    pub const fn position(self) -> u32 {
+        self.position
+    }
+
+    /// Returns the signed key position offset.
+    #[must_use]
+    pub const fn offset(self) -> i64 {
+        self.offset
+    }
+}
+
+impl ReferenceFaultPlan {
+    /// Wraps a [`KvKeyPositionAdvanceFault`] as a reference fault plan.
+    #[must_use]
+    pub const fn kv_key_position_advance(fault: KvKeyPositionAdvanceFault) -> Self {
+        Self::KvKeyPositionAdvance(fault)
+    }
+}
+
+impl From<KvKeyPositionAdvanceFault> for ReferenceFaultPlan {
+    fn from(fault: KvKeyPositionAdvanceFault) -> Self {
+        Self::kv_key_position_advance(fault)
+    }
+}
+
+/// One opt-in, execution-level MLP output contribution omission.
+///
+/// At the selected `(layer, position)`, the reference still computes and observes `mlp_out`, but
+/// omits adding it to `post_attention_residual` before recording `resid_out`. The source tensor
+/// inventory, MLP arithmetic, cache coordinates, and every other scalar operation remain clean.
+/// The earliest possible affected observation is the original-coordinate
+/// `block[layer].resid_out`. This is mathematical ground truth only; a zero MLP output can make
+/// the run observationally equivalent, and the fault does not establish candidate visibility or
+/// Gate A item 5 or 6.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MlpOutputContributionOmissionFault {
+    layer: u32,
+    position: u32,
+}
+
+impl MlpOutputContributionOmissionFault {
+    /// Creates an MLP output contribution omission at one evaluated point.
+    #[must_use]
+    pub const fn new(layer: u32, position: u32) -> Self {
+        Self { layer, position }
+    }
+
+    /// Returns the zero-based decoder layer.
+    #[must_use]
+    pub const fn layer(self) -> u32 {
+        self.layer
+    }
+
+    /// Returns the zero-based evaluated position.
+    #[must_use]
+    pub const fn position(self) -> u32 {
+        self.position
+    }
+}
+
+impl ReferenceFaultPlan {
+    /// Wraps a [`MlpOutputContributionOmissionFault`] as a reference fault plan.
+    #[must_use]
+    pub const fn mlp_output_contribution_omission(
+        fault: MlpOutputContributionOmissionFault,
+    ) -> Self {
+        Self::MlpOutputContributionOmission(fault)
+    }
+}
+
+impl From<MlpOutputContributionOmissionFault> for ReferenceFaultPlan {
+    fn from(fault: MlpOutputContributionOmissionFault) -> Self {
+        Self::mlp_output_contribution_omission(fault)
+    }
+}
+
+/// One opt-in, execution-level self-only attention mask.
+///
+/// At the selected `(layer, position)`, the reference computes and observes the same finite raw
+/// attention scores as the clean run, then includes only the current cache key in the softmax and
+/// value aggregation. Prior-key probabilities are exactly zero and the self probability is
+/// exactly one. Position zero has an empty prior-key set and is therefore observationally
+/// equivalent. The earliest possible affected observation is the original-coordinate
+/// `block[layer].attention_probabilities`. This is mathematical ground truth only; it does not
+/// establish candidate visibility or Gate A item 5 or 6.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttentionSelfOnlyMaskFault {
+    layer: u32,
+    position: u32,
+}
+
+impl AttentionSelfOnlyMaskFault {
+    /// Creates a self-only attention-mask fault at one evaluated point.
+    #[must_use]
+    pub const fn new(layer: u32, position: u32) -> Self {
+        Self { layer, position }
+    }
+
+    /// Returns the zero-based decoder layer.
+    #[must_use]
+    pub const fn layer(self) -> u32 {
+        self.layer
+    }
+
+    /// Returns the zero-based evaluated position.
+    #[must_use]
+    pub const fn position(self) -> u32 {
+        self.position
+    }
+}
+
+impl ReferenceFaultPlan {
+    /// Wraps an [`AttentionSelfOnlyMaskFault`] as a reference fault plan.
+    #[must_use]
+    pub const fn attention_self_only_mask(fault: AttentionSelfOnlyMaskFault) -> Self {
+        Self::AttentionSelfOnlyMask(fault)
+    }
+}
+
+impl From<AttentionSelfOnlyMaskFault> for ReferenceFaultPlan {
+    fn from(fault: AttentionSelfOnlyMaskFault) -> Self {
+        Self::attention_self_only_mask(fault)
+    }
+}
+
+impl From<inferspec_schema::WeightTranspositionFault> for WeightTranspositionFault {
+    fn from(fault: inferspec_schema::WeightTranspositionFault) -> Self {
+        Self::new(fault.layer(), fault.position())
+    }
+}
+
+impl From<inferspec_schema::KvKeyPositionAdvanceFault> for KvKeyPositionAdvanceFault {
+    fn from(fault: inferspec_schema::KvKeyPositionAdvanceFault) -> Self {
+        Self::new(fault.layer(), fault.position(), fault.offset())
+    }
+}
+
+impl From<inferspec_schema::MlpOutputContributionOmissionFault>
+    for MlpOutputContributionOmissionFault
+{
+    fn from(fault: inferspec_schema::MlpOutputContributionOmissionFault) -> Self {
+        Self::new(fault.layer(), fault.position())
+    }
+}
+
+impl From<inferspec_schema::AttentionSelfOnlyMaskFault> for AttentionSelfOnlyMaskFault {
+    fn from(fault: inferspec_schema::AttentionSelfOnlyMaskFault) -> Self {
+        Self::new(fault.layer(), fault.position())
+    }
+}
+
+impl From<inferspec_schema::SemanticFault> for ReferenceFaultPlan {
+    fn from(fault: inferspec_schema::SemanticFault) -> Self {
+        match fault {
+            inferspec_schema::SemanticFault::RopePosition(fault) => {
+                Self::rope_position(fault.into())
+            }
+            inferspec_schema::SemanticFault::WeightTransposition(fault) => {
+                Self::weight_transposition(fault.into())
+            }
+            inferspec_schema::SemanticFault::KvKeyPositionAdvance(fault) => {
+                Self::kv_key_position_advance(fault.into())
+            }
+            inferspec_schema::SemanticFault::MlpOutputContributionOmission(fault) => {
+                Self::mlp_output_contribution_omission(fault.into())
+            }
+            inferspec_schema::SemanticFault::AttentionSelfOnlyMask(fault) => {
+                Self::attention_self_only_mask(fault.into())
+            }
+        }
+    }
 }
 
 /// One canonical source tensor, stored as both f32 bits and promoted f64 values.
@@ -303,6 +793,47 @@ struct LayerCache {
     values: Vec<Vec<Vec<f64>>>,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct ValidatedRopePositionFault {
+    layer: u32,
+    position: u32,
+    shifted_position: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ValidatedWeightTranspositionFault {
+    layer: u32,
+    position: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ValidatedKvKeyPositionAdvanceFault {
+    layer: u32,
+    position: u32,
+    shifted_position: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ValidatedMlpOutputContributionOmissionFault {
+    layer: u32,
+    position: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ValidatedAttentionSelfOnlyMaskFault {
+    layer: u32,
+    position: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum ValidatedFault {
+    RopePosition(ValidatedRopePositionFault),
+    WeightTransposition(ValidatedWeightTranspositionFault),
+    KvKeyPositionAdvance(ValidatedKvKeyPositionAdvanceFault),
+    MlpOutputContributionOmission(ValidatedMlpOutputContributionOmissionFault),
+    AttentionSelfOnlyMask(ValidatedAttentionSelfOnlyMaskFault),
+}
+
 /// Bound scalar reference model.
 #[derive(Debug, Clone)]
 pub struct ReferenceModel {
@@ -367,8 +898,45 @@ impl ReferenceModel {
     /// Returns a typed reference error when the scenario is invalid for this model or evaluation
     /// produces a non-finite or structurally invalid intermediate.
     pub fn evaluate(&self, scenario: &ScenarioSpec) -> Result<ReferenceRun, ReferenceError> {
+        self.evaluate_internal(scenario, None)
+    }
+
+    /// Evaluates with one opt-in mathematical reference fault.
+    ///
+    /// A [`RopePositionFault`] passes the checked offset position to both query and key `RoPE` at
+    /// exactly the selected `(layer, position)`. A [`WeightTranspositionFault`] evaluates only
+    /// the selected query projection as its true row-major transpose. A
+    /// [`KvKeyPositionAdvanceFault`] keeps query `RoPE` canonical while passing its checked
+    /// offset position only to key `RoPE`. An [`MlpOutputContributionOmissionFault`] still
+    /// computes and observes `mlp_out` but omits its residual addition at the selected point.
+    /// An [`AttentionSelfOnlyMaskFault`] keeps raw attention scores unchanged while including
+    /// only the current key in softmax and value aggregation at the selected point.
+    /// All other operations and observation coordinates remain unchanged. The result is
+    /// mathematical ground truth only; it is not candidate detection/localization evidence and
+    /// does not establish Gate A item 5 or 6.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReferenceError::InvalidFault`] when the plan is not valid for this model and
+    /// scenario, or the same typed reference failures as [`Self::evaluate`].
+    pub fn evaluate_with_fault(
+        &self,
+        scenario: &ScenarioSpec,
+        plan: &ReferenceFaultPlan,
+    ) -> Result<ReferenceRun, ReferenceError> {
+        self.evaluate_internal(scenario, Some(plan))
+    }
+
+    fn evaluate_internal(
+        &self,
+        scenario: &ScenarioSpec,
+        fault_plan: Option<&ReferenceFaultPlan>,
+    ) -> Result<ReferenceRun, ReferenceError> {
         CaseSpec::new(self.model.clone(), scenario.clone())
             .map_err(|error| ReferenceError::InvalidEvaluation(error.to_string()))?;
+        let fault = fault_plan
+            .map(|plan| self.validate_fault(scenario, plan))
+            .transpose()?;
         let mut visible_tokens = scenario.tokens().to_vec();
         let mut caches = vec![LayerCache::default(); self.model.layer_count() as usize];
         let mut observations = Vec::new();
@@ -380,6 +948,7 @@ impl ReferenceModel {
                 committed_len(&caches)?,
                 &mut caches,
                 &mut observations,
+                fault,
             )?;
         }
 
@@ -399,6 +968,7 @@ impl ReferenceModel {
                         committed_len(&caches)?,
                         &mut caches,
                         &mut observations,
+                        fault,
                     )?;
                 }
             }
@@ -412,6 +982,214 @@ impl ReferenceModel {
             observations,
             state_digest,
         })
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeping the closed fault validation matrix contiguous makes it auditable"
+    )]
+    fn validate_fault(
+        &self,
+        scenario: &ScenarioSpec,
+        plan: &ReferenceFaultPlan,
+    ) -> Result<ValidatedFault, ReferenceError> {
+        match *plan {
+            ReferenceFaultPlan::RopePosition(fault) => {
+                if fault.layer >= self.model.layer_count() {
+                    return Err(ReferenceFaultError::LayerOutOfBounds {
+                        layer: fault.layer,
+                        layer_count: self.model.layer_count(),
+                    }
+                    .into());
+                }
+
+                let evaluated_positions = evaluated_positions(scenario)?;
+                if fault.position >= evaluated_positions {
+                    return Err(ReferenceFaultError::PositionNotEvaluated {
+                        position: fault.position,
+                        evaluated_positions,
+                    }
+                    .into());
+                }
+                if fault.offset == 0 {
+                    return Err(ReferenceFaultError::ZeroOffset.into());
+                }
+
+                let shifted_position = i64::from(fault.position)
+                    .checked_add(fault.offset)
+                    .ok_or(ReferenceFaultError::PositionArithmeticOverflow)?;
+                if shifted_position < 0
+                    || shifted_position >= i64::from(self.model.context_length())
+                {
+                    return Err(ReferenceFaultError::ContextOutOfBounds {
+                        shifted_position,
+                        context_length: self.model.context_length(),
+                    }
+                    .into());
+                }
+                let shifted_position = u32::try_from(shifted_position)
+                    .map_err(|_| ReferenceFaultError::PositionArithmeticOverflow)?;
+                Ok(ValidatedFault::RopePosition(ValidatedRopePositionFault {
+                    layer: fault.layer,
+                    position: fault.position,
+                    shifted_position,
+                }))
+            }
+            ReferenceFaultPlan::WeightTransposition(fault) => {
+                if fault.layer >= self.model.layer_count() {
+                    return Err(ReferenceFaultError::WeightLayerOutOfBounds {
+                        layer: fault.layer,
+                        layer_count: self.model.layer_count(),
+                    }
+                    .into());
+                }
+
+                let evaluated_positions = evaluated_positions(scenario)?;
+                if fault.position >= evaluated_positions {
+                    return Err(ReferenceFaultError::WeightPositionNotEvaluated {
+                        position: fault.position,
+                        evaluated_positions,
+                    }
+                    .into());
+                }
+
+                let tensor = self.weights.tensor(&format!(
+                    "model.layers.{}.self_attn.q_proj.weight",
+                    fault.layer
+                ))?;
+                let rank = u32::try_from(tensor.shape.len()).map_err(|_| {
+                    ReferenceFaultError::WeightProjectionRank {
+                        layer: fault.layer,
+                        rank: u32::MAX,
+                    }
+                })?;
+                let [rows, columns] = tensor.shape.as_slice() else {
+                    return Err(ReferenceFaultError::WeightProjectionRank {
+                        layer: fault.layer,
+                        rank,
+                    }
+                    .into());
+                };
+                if rows != columns {
+                    return Err(ReferenceFaultError::WeightProjectionNotSquare {
+                        layer: fault.layer,
+                        rows: *rows,
+                        columns: *columns,
+                    }
+                    .into());
+                }
+
+                Ok(ValidatedFault::WeightTransposition(
+                    ValidatedWeightTranspositionFault {
+                        layer: fault.layer,
+                        position: fault.position,
+                    },
+                ))
+            }
+            ReferenceFaultPlan::KvKeyPositionAdvance(fault) => {
+                if fault.layer >= self.model.layer_count() {
+                    return Err(ReferenceFaultError::KvKeyPositionAdvanceLayerOutOfBounds {
+                        layer: fault.layer,
+                        layer_count: self.model.layer_count(),
+                    }
+                    .into());
+                }
+
+                let evaluated_positions = evaluated_positions(scenario)?;
+                if fault.position >= evaluated_positions {
+                    return Err(
+                        ReferenceFaultError::KvKeyPositionAdvancePositionNotEvaluated {
+                            position: fault.position,
+                            evaluated_positions,
+                        }
+                        .into(),
+                    );
+                }
+                if fault.offset == 0 {
+                    return Err(ReferenceFaultError::KvKeyPositionAdvanceZeroOffset.into());
+                }
+
+                let shifted_position = i64::from(fault.position)
+                    .checked_add(fault.offset)
+                    .ok_or(ReferenceFaultError::KvKeyPositionAdvanceArithmeticOverflow)?;
+                if shifted_position < 0
+                    || shifted_position >= i64::from(self.model.context_length())
+                {
+                    return Err(
+                        ReferenceFaultError::KvKeyPositionAdvanceContextOutOfBounds {
+                            shifted_position,
+                            context_length: self.model.context_length(),
+                        }
+                        .into(),
+                    );
+                }
+                let shifted_position = u32::try_from(shifted_position)
+                    .map_err(|_| ReferenceFaultError::KvKeyPositionAdvanceArithmeticOverflow)?;
+                Ok(ValidatedFault::KvKeyPositionAdvance(
+                    ValidatedKvKeyPositionAdvanceFault {
+                        layer: fault.layer,
+                        position: fault.position,
+                        shifted_position,
+                    },
+                ))
+            }
+            ReferenceFaultPlan::MlpOutputContributionOmission(fault) => {
+                if fault.layer >= self.model.layer_count() {
+                    return Err(
+                        ReferenceFaultError::MlpOutputContributionOmissionLayerOutOfBounds {
+                            layer: fault.layer,
+                            layer_count: self.model.layer_count(),
+                        }
+                        .into(),
+                    );
+                }
+
+                let evaluated_positions = evaluated_positions(scenario)?;
+                if fault.position >= evaluated_positions {
+                    return Err(
+                        ReferenceFaultError::MlpOutputContributionOmissionPositionNotEvaluated {
+                            position: fault.position,
+                            evaluated_positions,
+                        }
+                        .into(),
+                    );
+                }
+
+                Ok(ValidatedFault::MlpOutputContributionOmission(
+                    ValidatedMlpOutputContributionOmissionFault {
+                        layer: fault.layer,
+                        position: fault.position,
+                    },
+                ))
+            }
+            ReferenceFaultPlan::AttentionSelfOnlyMask(fault) => {
+                if fault.layer >= self.model.layer_count() {
+                    return Err(ReferenceFaultError::AttentionSelfOnlyMaskLayerOutOfBounds {
+                        layer: fault.layer,
+                        layer_count: self.model.layer_count(),
+                    }
+                    .into());
+                }
+
+                let evaluated_positions = evaluated_positions(scenario)?;
+                if fault.position >= evaluated_positions {
+                    return Err(
+                        ReferenceFaultError::AttentionSelfOnlyMaskPositionNotEvaluated {
+                            position: fault.position,
+                            evaluated_positions,
+                        }
+                        .into(),
+                    );
+                }
+
+                Ok(ValidatedFault::AttentionSelfOnlyMask(
+                    ValidatedAttentionSelfOnlyMaskFault {
+                        layer: fault.layer,
+                        position: fault.position,
+                    },
+                ))
+            }
+        }
     }
 
     /// Alias for [`Self::evaluate`] used by subprocess-facing callers.
@@ -433,6 +1211,7 @@ impl ReferenceModel {
         position: u32,
         caches: &mut [LayerCache],
         observations: &mut Vec<Observation>,
+        fault: Option<ValidatedFault>,
     ) -> Result<Vec<f64>, ReferenceError> {
         let hidden = self.model.hidden_size() as usize;
         let embedding = self.weights.tensor("model.embed_tokens.weight")?;
@@ -464,11 +1243,18 @@ impl ReferenceModel {
                 &attention_norm,
             )?;
 
-            let query = matvec(
-                self.weights
-                    .tensor(&format!("{prefix}.self_attn.q_proj.weight"))?,
-                &attention_norm,
-            )?;
+            let query_projection = self
+                .weights
+                .tensor(&format!("{prefix}.self_attn.q_proj.weight"))?;
+            let query = match fault {
+                Some(ValidatedFault::WeightTransposition(fault))
+                    if u32::try_from(layer).is_ok_and(|layer| layer == fault.layer)
+                        && fault.position == position =>
+                {
+                    matvec_transposed(query_projection, &attention_norm)?
+                }
+                _ => matvec(query_projection, &attention_norm)?,
+            };
             let key = matvec(
                 self.weights
                     .tensor(&format!("{prefix}.self_attn.k_proj.weight"))?,
@@ -479,16 +1265,31 @@ impl ReferenceModel {
                     .tensor(&format!("{prefix}.self_attn.v_proj.weight"))?,
                 &attention_norm,
             )?;
+            let (query_rope_position, key_rope_position) = match fault {
+                Some(ValidatedFault::RopePosition(fault))
+                    if u32::try_from(layer).is_ok_and(|layer| layer == fault.layer)
+                        && fault.position == position =>
+                {
+                    (fault.shifted_position, fault.shifted_position)
+                }
+                Some(ValidatedFault::KvKeyPositionAdvance(fault))
+                    if u32::try_from(layer).is_ok_and(|layer| layer == fault.layer)
+                        && fault.position == position =>
+                {
+                    (position, fault.shifted_position)
+                }
+                _ => (position, position),
+            };
             let query = rotate_heads(
                 &query,
                 self.model.query_head_count(),
-                position,
+                query_rope_position,
                 self.model.rope_theta(),
             )?;
             let key = rotate_heads(
                 &key,
                 self.model.kv_head_count(),
-                position,
+                key_rope_position,
                 self.model.rope_theta(),
             )?;
             observe(
@@ -519,11 +1320,18 @@ impl ReferenceModel {
             cache
                 .values
                 .push(split_heads(&value, self.model.kv_head_count()));
+            let self_only_mask = matches!(
+                fault,
+                Some(ValidatedFault::AttentionSelfOnlyMask(fault))
+                    if u32::try_from(layer).is_ok_and(|layer| layer == fault.layer)
+                        && fault.position == position
+            );
             let (attention_values, scores, probabilities) = attention(
                 &query,
                 self.model.query_head_count(),
                 self.model.kv_head_count(),
                 cache,
+                self_only_mask,
             )?;
             let cache_len = u32::try_from(cache.keys.len()).map_err(|_| {
                 ReferenceError::InvalidEvaluation("cache length exceeds u32".into())
@@ -629,8 +1437,16 @@ impl ReferenceModel {
                 &[self.model.hidden_size()],
                 &mlp_out,
             )?;
-            for index in 0..hidden {
-                residual[index] += mlp_out[index];
+            let omit_mlp_output = matches!(
+                fault,
+                Some(ValidatedFault::MlpOutputContributionOmission(fault))
+                    if u32::try_from(layer).is_ok_and(|layer| layer == fault.layer)
+                        && fault.position == position
+            );
+            if !omit_mlp_output {
+                for index in 0..hidden {
+                    residual[index] += mlp_out[index];
+                }
             }
             ensure_finite(&residual, "MLP residual")?;
             observe(
@@ -678,6 +1494,21 @@ impl ReferenceModel {
     }
 }
 
+fn evaluated_positions(scenario: &ScenarioSpec) -> Result<u32, ReferenceFaultError> {
+    let prompt_positions = u32::try_from(scenario.tokens().len())
+        .map_err(|_| ReferenceFaultError::EvaluatedPositionsArithmeticOverflow)?;
+    let continuation_positions = match scenario.max_new_tokens() {
+        Some(steps) => steps
+            .get()
+            .checked_sub(1)
+            .ok_or(ReferenceFaultError::EvaluatedPositionsArithmeticOverflow)?,
+        None => 0,
+    };
+    prompt_positions
+        .checked_add(continuation_positions)
+        .ok_or(ReferenceFaultError::EvaluatedPositionsArithmeticOverflow)
+}
+
 fn checked_elements(shape: &[u32]) -> Result<usize, ReferenceError> {
     shape.iter().try_fold(1_usize, |elements, &dimension| {
         elements.checked_mul(dimension as usize).ok_or_else(|| {
@@ -712,6 +1543,29 @@ fn matvec(tensor: &SourceTensor, input: &[f64]) -> Result<Vec<f64>, ReferenceErr
         *output_value = sum;
     }
     ensure_finite(&output, "matrix product")?;
+    Ok(output)
+}
+
+fn matvec_transposed(tensor: &SourceTensor, input: &[f64]) -> Result<Vec<f64>, ReferenceError> {
+    if tensor.shape.len() != 2
+        || tensor.shape[0] != tensor.shape[1]
+        || tensor.shape[1] as usize != input.len()
+    {
+        return Err(ReferenceError::InvalidEvaluation(
+            "invalid transposed matvec shape".into(),
+        ));
+    }
+    let width = input.len();
+    let mut output = vec![0.0; width];
+    for (row, output_value) in output.iter_mut().enumerate() {
+        let mut sum = 0.0;
+        for (column, &input_value) in input.iter().enumerate() {
+            let product = tensor.values[column * width + row] * input_value;
+            sum += product;
+        }
+        *output_value = sum;
+    }
+    ensure_finite(&output, "transposed matrix product")?;
     Ok(output)
 }
 
@@ -783,6 +1637,7 @@ fn attention(
     query_heads: u32,
     kv_heads: u32,
     cache: &LayerCache,
+    self_only_mask: bool,
 ) -> Result<AttentionResult, ReferenceError> {
     let query_vectors = split_heads(query, query_heads);
     let head_dim = query_vectors[0].len();
@@ -802,10 +1657,26 @@ fn attention(
             }
             scores.push(dot / libm::sqrt(f64::from(head_dim_u32)));
         }
-        let maximum = scores.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let first_eligible = if self_only_mask {
+            scores.len().checked_sub(1).ok_or_else(|| {
+                ReferenceError::InvalidEvaluation(
+                    "self-only attention mask has no current cache key".into(),
+                )
+            })?
+        } else {
+            0
+        };
+        let maximum = scores[first_eligible..]
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max);
         let mut denominator = 0.0;
         let mut probabilities = Vec::with_capacity(scores.len());
-        for &score in &scores {
+        for (index, &score) in scores.iter().enumerate() {
+            if index < first_eligible {
+                probabilities.push(0.0);
+                continue;
+            }
             let numerator = libm::exp(score - maximum);
             probabilities.push(numerator);
             denominator += numerator;
@@ -815,6 +1686,9 @@ fn attention(
         }
         let mut head_output = vec![0.0; head_dim];
         for (position, &probability) in probabilities.iter().enumerate() {
+            if position < first_eligible {
+                continue;
+            }
             for (component, output_value) in head_output.iter_mut().enumerate() {
                 *output_value += probability * cache.values[position][kv_head][component];
             }
@@ -964,9 +1838,12 @@ pub mod golden_operators {
 
 #[cfg(test)]
 mod tests {
-    use inferspec_schema::DenseLlamaGqaV0Input;
+    use inferspec_schema::{DenseLlamaGqaV0Input, ScenarioSpec};
 
-    use super::{LayerCache, ModelSpec, digest_state};
+    use super::{
+        LayerCache, ModelSpec, ReferenceError, ReferenceFaultError, ReferenceFaultPlan,
+        ReferenceModel, SourceWeights, WeightTranspositionFault, digest_state,
+    };
 
     #[test]
     fn state_digest_pins_layer_position_head_component_kv_order_and_signed_zero() {
@@ -998,5 +1875,59 @@ mod tests {
             digest_state(&model, 2, &[cache]).unwrap(),
             "d0a710f8f184412cbe2d1bd27cb584402e8c947e92df623815e08f513ee17672"
         );
+    }
+
+    #[test]
+    fn weight_transposition_defensive_shape_validation_is_typed() {
+        let model = ModelSpec::dense_llama_gqa_v0(DenseLlamaGqaV0Input {
+            vocab_size: 2,
+            context_length: 2,
+            layer_count: 1,
+            hidden_size: 4,
+            query_head_count: 2,
+            kv_head_count: 1,
+            intermediate_size: 4,
+            rms_norm_epsilon: 1.0,
+            rope_theta: 2.0,
+            tied_embeddings: true,
+        })
+        .unwrap();
+        let bytes = vec![0_u8; usize::try_from(model.parameter_count()).unwrap() * 4];
+        for malformed_shape in [vec![4, 3], vec![16]] {
+            let mut weights = SourceWeights::from_bytes(&model, &bytes).unwrap();
+            weights
+                .tensors
+                .get_mut("model.layers.0.self_attn.q_proj.weight")
+                .unwrap()
+                .shape = malformed_shape.clone();
+            let reference = ReferenceModel {
+                model: model.clone(),
+                weights,
+            };
+            let scenario = ScenarioSpec::prefill(vec![0]).unwrap();
+            let error = reference
+                .evaluate_with_fault(
+                    &scenario,
+                    &ReferenceFaultPlan::from(WeightTranspositionFault::new(0, 0)),
+                )
+                .unwrap_err();
+            match malformed_shape.as_slice() {
+                [rows, columns] => assert!(matches!(
+                    error,
+                    ReferenceError::InvalidFault(ReferenceFaultError::WeightProjectionNotSquare {
+                        layer: 0,
+                        rows: actual_rows,
+                        columns: actual_columns,
+                    }) if actual_rows == *rows && actual_columns == *columns
+                )),
+                _ => assert!(matches!(
+                    error,
+                    ReferenceError::InvalidFault(ReferenceFaultError::WeightProjectionRank {
+                        layer: 0,
+                        rank: 1,
+                    })
+                )),
+            }
+        }
     }
 }

@@ -16,13 +16,21 @@ use inferspec_protocol::{
 };
 use inferspec_runner::{ContainmentMechanism, RunSuccess};
 use inferspec_schema::canonical_json;
-use inferspec_schema::{
-    BlobDigest, CaseSpec, FixtureId, ModelSpec, RunId, ScenarioKind, ScenarioSpec,
-};
+use inferspec_schema::{BlobDigest, CaseSpec, FixtureId, ModelSpec, ScenarioKind, ScenarioSpec};
 use serde::Serialize;
 use thiserror::Error;
 
 pub use inferspec_schema::ProfileId;
+
+/// Re-export of the comparison-calibration workload and its supporting exact
+/// value/relation/identity types, so the oracle crate can name the workload
+/// it derives evidence for without taking a direct production dependency on
+/// the schema crate. The normalized ABI remains the only declared production
+/// dependency of the oracle.
+pub use inferspec_schema::{
+    ComparisonCalibrationError, ComparisonWorkload, ComparisonWorkloadId, ExactF64, PairRelation,
+    RunId,
+};
 
 /// Frozen observation families in the v0 logical ABI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -523,6 +531,216 @@ impl NormalizedRun {
         } else {
             ObservationAvailability::Unavailable
         }
+    }
+
+    /// Builds a `NormalizedRun` from in-memory observations for unit tests of
+    /// pure downstream derivation logic, without driving the fixture/runner
+    /// I/O pipeline.
+    ///
+    /// This is available only under the `test-support` feature and must never
+    /// be called from production code. The run and execution-context identities
+    /// are derived through the exact same canonical builders the real
+    /// normalizer uses, so downstream identity-sensitive logic is exercised
+    /// faithfully.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NormalizeError::Identity`] if a canonical identity cannot be
+    /// derived.
+    #[cfg(feature = "testing")]
+    #[expect(clippy::too_many_arguments, clippy::needless_pass_by_value)]
+    pub fn for_testing(
+        fixture_id: inferspec_schema::FixtureId,
+        profile_id: inferspec_schema::ProfileId,
+        scenario: &inferspec_schema::ScenarioSpec,
+        environment_digest: inferspec_schema::BlobDigest,
+        dispatch_digest: inferspec_schema::BlobDigest,
+        adapter_id: &str,
+        evaluator_id: &str,
+        containment: ExecutionContainment,
+        committed_positions: u32,
+        token_ids: Vec<u32>,
+        final_logits: Vec<f64>,
+    ) -> Result<Self, NormalizeError> {
+        use std::collections::BTreeMap;
+        use std::sync::Arc;
+
+        let context =
+            NormalizationContext::new(fixture_id, profile_id, environment_digest, dispatch_digest);
+        let mut coverage = BTreeMap::new();
+        coverage.insert(
+            ObservationFamily::FinalLogits,
+            ObservationCoverage::FinalEvaluatedPosition,
+        );
+        let execution_context_id = identity::build_execution_context_id(
+            context,
+            scenario,
+            adapter_id,
+            evaluator_id,
+            containment,
+            &coverage,
+            false,
+        )?;
+        let observations = vec![CanonicalObservation {
+            point: LogicalPoint {
+                family: ObservationFamily::FinalLogits,
+                layer: None,
+            },
+            sequence_id: 0,
+            position: PositionRange::singleton(
+                committed_positions
+                    .checked_sub(1)
+                    .ok_or(NormalizeError::Extent)?,
+            )?,
+            canonical_shape: vec![
+                u32::try_from(final_logits.len()).map_err(|_| NormalizeError::Extent)?,
+            ],
+            values: Arc::from(final_logits.as_slice()),
+        }];
+        let run_id = identity::build_run_id(
+            execution_context_id,
+            committed_positions,
+            &token_ids,
+            None,
+            &observations,
+        )?;
+        Ok(Self {
+            run_id,
+            execution_context_id,
+            adapter_id: adapter_id.to_owned(),
+            evaluator_id: evaluator_id.to_owned(),
+            containment,
+            committed_positions,
+            token_ids,
+            state_digest: None,
+            observations,
+            coverage,
+        })
+    }
+
+    /// Builds a `NormalizedRun` for one constructed mechanics control, carrying
+    /// the control's preregistered exact vector as the observed final-logit
+    /// vector and deriving the run/execution-context identities through the
+    /// exact same canonical builders the real normalizer uses.
+    ///
+    /// This is the narrow production constructor used by the calibration
+    /// collector's real executor for the constructed exact-tie and near-tie
+    /// slots (roster ordinals 24–32). It is **not** a test double and is always
+    /// available. The gate is structural: it accepts only a constructed
+    /// [`ComparisonWorkload`] (one whose `.values()` is present); an empirical
+    /// workload is rejected with [`NormalizeError::LogicalPoint`].
+    ///
+    /// Honesty contract: a constructed control is a mechanics control, not an
+    /// adapter output. The reference adapter computes logits from a model and
+    /// cannot emit an arbitrary preregistered vector, so this constructor does
+    /// not spawn a subprocess. It carries the preregistered exact vector as the
+    /// observed vector *by construction* — that is precisely what a control is.
+    /// The `RunId` and `ExecutionContextId` are real (derived through
+    /// `build_execution_context_id`/`build_run_id`), so downstream
+    /// identity-sensitive tie-classification mechanics are exercised faithfully.
+    ///
+    /// The execution context is bound to a documented, stable constructed-
+    /// control fixture identity and a single-token prefill scenario, so it is
+    /// always distinct from any empirical fixture context and never impersonates
+    /// a real adapter run. Two calls with the same workload and context inputs
+    /// yield two runs that share one `ExecutionContextId` (the control is
+    /// deterministic); their `RunId`s are identical, which the schema explicitly
+    /// permits ("repeated `RunId`s represent exact repeated output").
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NormalizeError::LogicalPoint`] when the workload is not
+    /// constructed, and [`NormalizeError::Identity`] if a canonical identity
+    /// cannot be derived.
+    pub fn for_constructed_control(
+        workload: &ComparisonWorkload,
+        profile_id: ProfileId,
+        environment_digest: BlobDigest,
+        dispatch_digest: BlobDigest,
+        adapter_id: &str,
+        evaluator_id: &str,
+        containment: ExecutionContainment,
+    ) -> Result<Self, NormalizeError> {
+        use std::collections::BTreeMap;
+        use std::sync::Arc;
+
+        let Some(values) = workload.values() else {
+            // Structural gate: only constructed (non-empirical) workloads reach
+            // this constructor. An empirical workload has no preregistered
+            // exact vector to carry as the observed control.
+            return Err(NormalizeError::LogicalPoint);
+        };
+        let final_logits: Vec<f64> = values.iter().map(|value| value.value()).collect();
+        if final_logits.is_empty() || !final_logits.iter().all(|value| value.is_finite()) {
+            return Err(NormalizeError::NonFinite);
+        }
+
+        // A constructed control has no real fixture or scenario. Bind its
+        // execution context to a documented, stable constructed-control
+        // identity so it is always distinct from empirical fixture contexts and
+        // never impersonates a real adapter run. These constants are
+        // descriptive context inputs, not fabricated adapter evidence.
+        let fixture_id = inferspec_schema::FixtureId::from_canonical_bytes(
+            br#"{"fixture":"inferspec.calibration.constructed-control.v0"}"#,
+        )
+        .map_err(|_| NormalizeError::Identity)?;
+        let scenario = inferspec_schema::ScenarioSpec::prefill(vec![0])
+            .map_err(|_| NormalizeError::Identity)?;
+        let committed_positions =
+            u32::try_from(scenario.tokens().len()).map_err(|_| NormalizeError::Extent)?;
+        let token_ids = scenario.tokens().to_vec();
+
+        let context =
+            NormalizationContext::new(fixture_id, profile_id, environment_digest, dispatch_digest);
+        let mut coverage = BTreeMap::new();
+        coverage.insert(
+            ObservationFamily::FinalLogits,
+            ObservationCoverage::FinalEvaluatedPosition,
+        );
+        let execution_context_id = identity::build_execution_context_id(
+            context,
+            &scenario,
+            adapter_id,
+            evaluator_id,
+            containment,
+            &coverage,
+            false,
+        )?;
+        let observations = vec![CanonicalObservation {
+            point: LogicalPoint {
+                family: ObservationFamily::FinalLogits,
+                layer: None,
+            },
+            sequence_id: 0,
+            position: PositionRange::singleton(
+                committed_positions
+                    .checked_sub(1)
+                    .ok_or(NormalizeError::Extent)?,
+            )?,
+            canonical_shape: vec![
+                u32::try_from(final_logits.len()).map_err(|_| NormalizeError::Extent)?,
+            ],
+            values: Arc::from(final_logits.as_slice()),
+        }];
+        let run_id = identity::build_run_id(
+            execution_context_id,
+            committed_positions,
+            &token_ids,
+            None,
+            &observations,
+        )?;
+        Ok(Self {
+            run_id,
+            execution_context_id,
+            adapter_id: adapter_id.to_owned(),
+            evaluator_id: evaluator_id.to_owned(),
+            containment,
+            committed_positions,
+            token_ids,
+            state_digest: None,
+            observations,
+            coverage,
+        })
     }
 }
 

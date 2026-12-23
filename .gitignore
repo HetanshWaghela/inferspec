@@ -21,5 +21,22 @@ __pycache__/
 # Machine-local coding-agent tool state is never repository content.
 /.commandcode/
 
-# The untracked session baton is machine-local scratch, never repository content.
-/HANDOFF.md
+# Machine-local session, handoff and coding-assistant files are never repository content.
+/HANDOFF*.md
+/PROJECT_CONTEXT.md
+/AGENTS.md
+/CLAUDE.md
+/.claude/
+/.codex/
+/.cursor/
+
+# Model weights and fixture-bundle payloads are generated outside the checkout and never committed.
+*.safetensors
+*.gguf
+source-weights.bin
+
+# Credentials and local environment files.
+.env
+.env.*
+*.pem
+*.key

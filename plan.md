@@ -1,12 +1,16 @@
 # InferSpec execution plan — Gate A completion
 
-- **Status:** Revision 11 accepted for execution. W1.0 through the W1.1b auditable-proofs
-  successors are complete: both real profiles flip as complete sets, with trusted admission
-  still fail-closed pending shared-cache component identity and W1.2 launch binding. Every
-  later workstream remains gated by §3 and §5. It authorizes no product claim or trusted replay.
-- **Approval date:** 2026-08-22
-- **Evidence snapshot:** 2026-08-22
-- **Revision:** 11 — latest execution plan. See §10.
+- **Status:** Revision 17 accepted for execution. The execution-surface course correction is
+  active, WI-1/WI-2, W2.1, and R1 are complete, and Gate A item 1 is satisfied by a single
+  predeclared 1,000/1,000 structural-validity campaign. W2.2 is complete with canonical
+  replay-derived ground truth for all five mathematical reference fault operators and a bounded
+  aggregate campaign/corpus manifest plus a bounded read-only verifier. W2.4's generator can now
+  consume retained or reducer-mutated choice sequences with typed exact-consumption failures.
+  Items 3 and 7 retain their focused evidence.
+  Items 2, 4, 5, 6, 8, and 9 remain open. This status authorizes no product claim or trusted replay.
+- **Approval date:** 2026-08-24
+- **Evidence snapshot:** 2026-08-24
+- **Revision:** 17 — latest execution plan. See §10.
 - **Owner:** InferSpec architect
 - **Governing source:** [`inferspec_final_flexible_plan.md`](inferspec_final_flexible_plan.md).
   That document remains normative. If this plan conflicts with it, the governing plan wins.
@@ -18,15 +22,20 @@
   [`decisions/f08-trusted-replay-scope.md`](decisions/f08-trusted-replay-scope.md),
   [`decisions/candle-stock-spike-aarch64-fp16-amendment.md`](decisions/candle-stock-spike-aarch64-fp16-amendment.md),
   [`decisions/w1-1b-verified-execution-provenance.md`](decisions/w1-1b-verified-execution-provenance.md),
+  [`decisions/gate-a-course-correction.md`](decisions/gate-a-course-correction.md),
+  [`decisions/gate-a-item-1-evidence.md`](decisions/gate-a-item-1-evidence.md),
+  [`decisions/prior-art-numerics-tooling.md`](decisions/prior-art-numerics-tooling.md),
+  [`decisions/w2-fault-ground-truth.md`](decisions/w2-fault-ground-truth.md),
+  [`decisions/w2-generation-ground-truth-binding.md`](decisions/w2-generation-ground-truth-binding.md),
   and
   [`decisions/f10-scientific-controls.md`](decisions/f10-scientific-controls.md).
-- **Corrected scope:** complete Gate A items **1, 2, 4, 5, 6, 8, and 9**. Preserve items **3 and
-  7** with regression evidence. Item 8 is part of Gate A and must precede item 9.
+- **Corrected remaining scope:** complete Gate A items **2, 4, 5, 6, 8, and 9**. Preserve items
+  **1, 3, and 7** with regression evidence. Item 8 is part of Gate A and must precede item 9.
 
-This revision implements the accepted W1.1b companion's provenance/admission boundary. It changes
-no mathematical semantics, Gate A criterion, accepted comparison policy, security isolation claim,
-or phase ordering. Where new semantics are required, it schedules an explicit architect-reviewed
-successor decision before production code.
+This revision records the accepted execution-surface course correction and exact Gate A item 1
+evidence. It changes no mathematical semantics, Gate A criterion, accepted comparison policy,
+security isolation claim, or phase ordering. Where new semantics are required, it schedules an
+explicit architect-reviewed successor decision before production code.
 
 ---
 
@@ -38,7 +47,7 @@ The blocking audit replaced Revision 4's scope premise with evidence:
 
 | Gate A item | Current status | Consequence for this plan |
 |---|---|---|
-| 1. 1,000 generated fixtures are structurally valid | **Open** | W2 must implement the capped generator and publish the exact denominator/result |
+| 1. 1,000 generated fixtures are structurally valid | **Satisfied by exact campaign evidence** | Preserve `decisions/gate-a-item-1-evidence.md` and the deterministic campaign tests |
 | 2. At least 99% load on all initial adapters, or every failure is typed and explained | **Open** | W3 must run a per-adapter campaign; the paused llama.cpp path is blocking |
 | 3. Reference and independent validator agree | **Satisfied by focused evidence** | Preserve the three-test F-06 result as a regression gate |
 | 4. Two clean reference adapters produce zero unresolved divergences | **Open** | W3 must first identify the exact pair, then run and report the campaign |
@@ -64,19 +73,22 @@ Consequences:
 - no suppression, silent re-pin, or patched-as-stock identity is allowed;
 - the old W4 historical demonstration cannot proceed and, independently, belongs to Phase B.
 
-### 1.3 Research conclusions carried forward from the Claude planning session
+### 1.3 Research conclusions carried forward from the earlier planning review
 
-The 2026-07-25 Claude session and its adversarial audits produced useful constraints that survive
+The 2026-07-25 planning review and its adversarial audits produced useful constraints that survive
 the scope correction:
 
 1. **Exact-match boundary.** Token exactness is a legitimate verdict only when two runs share a
    compute path. Across genuinely different implementations, a reviewed tolerance policy is the
    honest regime. TorchAO's `kernel_preference` tests use the same split: exact equality within one
    pinned implementation, SQNR across different kernels.
-2. **Existing cross-release precedent.** TorchAO does have a bit-exact cross-release checkpoint
-   harness. Its H100-only execution, off-repository hand-built baselines, and version-bump skip
-   guards show the maintenance cost InferSpec should reduce; the project must not claim that no
-   such prior art exists.
+2. **Checkpoint precedent, with a corrected maintenance claim.** An earlier revision described
+   TorchAO's historical `test/integration/test_load_and_run_checkpoint.py` as a maintained
+   bit-exact cross-release harness. The Revision 13 primary-source audit could not find that path
+   or an equivalent cross-release corpus in the current test tree. The nearest verified current
+   precedent is an exact same-checkout safetensors/state-dict round trip. Preserve the useful
+   exact-round-trip design lesson, but do not assert maintained cross-release coverage without a
+   pinned historical source and an explicit multi-release run.
 3. **Pin a small verified context.** Batch/ubatch shape, thread count and affinity, build ISA,
    runtime dispatch, FMA policy, attention path, seed, compiler, and backend options are
    load-bearing. Record only descriptive fields separately; fail closed on unverifiable required
@@ -392,6 +404,8 @@ the Gate A stop condition.
 
 #### W2.1 — descriptive localization metrics (S)
 
+**Status:** COMPLETE in Revision 13. The exported metrics remain descriptive and policy-inert.
+
 Implement SQNR in `crates/oracles` using
 `20 * log10(||x|| / ||x - y||)`, with source attribution and boundary tests. Add margin-to-flip and
 top-k rank agreement as complementary localization signals.
@@ -400,6 +414,17 @@ Before W1.P is accepted, these values are descriptive only. Aggregate SQNR must 
 token change or act as an undeclared threshold.
 
 #### W2.2 — fault and ground-truth schema (S-M)
+
+**Status:** COMPLETE. Revision 16 accepts a separate canonical artifact and replay-derived
+binding for all five opt-in mathematical reference faults: `RoPE` position, Q-weight transposition,
+KV-key position advance at the original cache slot, MLP output-contribution omission, and self-only
+attention eligibility. The artifact binds the clean control, generator instance, earliest possible
+boundary, actual first difference for eligible cases, visibility boundary, and explicit
+exclusions. A second strict manifest binds one to 1,000 consecutive seeds, ordered fixture
+identities, one common choice-sequence digest and evaluated-position count per entry, all five exact
+artifact digests and classifications per entry, and separate corpus and campaign identities under
+an enforced target policy. A bounded read-only CLI verifies the exact detached tree inventory and
+artifact bindings without replaying fixtures. It contains no candidate or verdict fields.
 
 Define canonical identities for:
 
@@ -429,6 +454,12 @@ override, or escape hatch.
 
 #### W2.4 — capped `crates/gen` v0 (L)
 
+**Status:** COMPLETE as a bounded generation mechanism in Revision 17. Seeded and supplied-choice
+paths share one implementation; recorded clean and provisional-fault sequences regenerate exact
+fixtures, while underflow and trailing candidates fail with typed errors. Supplied candidates are
+borrowed, so an unused overlong tail is not copied. This is reducer plumbing, not W4 execution or
+evidence.
+
 Implement validity-by-construction generation over a seeded choice sequence:
 
 - dense Llama-like GQA/RMSNorm/RoPE/gated-MLP, fp32 CPU, greedy decode, no batching;
@@ -447,8 +478,8 @@ research mutator framework.
 
 Run and record, without committing artifacts:
 
-1. exactly 1,000 generated in-profile fixtures through schema and `FixtureBundle` structural
-   validation;
+1. **Complete:** exactly 1,000 generated in-profile fixtures through schema and `FixtureBundle`
+   structural validation, recorded in `decisions/gate-a-item-1-evidence.md`;
 2. clean same-engine repeatability before every differential judgment;
 3. each of the five fault classes against its clean counterpart;
 4. correct earliest-observable localization against W2.2 ground truth;
@@ -459,8 +490,9 @@ Run and record, without committing artifacts:
 Item 5 is not satisfied unless every named class is actually exercised and its rate is reported.
 Item 6 is not satisfied by W1's mechanism alone.
 
-**W2 exit:** item 1 passes 1,000/1,000 structural validation; items 5 and 6 have reproducible
-per-class evidence; the negative-control alert rate is low enough for the Gate A stop condition.
+**W2 exit:** item 1 now passes 1,000/1,000 structural validation. Exit remains open until items 5
+and 6 have reproducible per-class evidence and the negative-control alert rate is low enough for
+the Gate A stop condition.
 
 ---
 
@@ -573,10 +605,14 @@ be marked satisfied.
 
 ### R1 — prior-art record (S, nonblocking)
 
+**Status:** COMPLETE in Revision 13 through
+`decisions/prior-art-numerics-tooling.md`; revisit on the triggers recorded there.
+
 Add `decisions/prior-art-numerics-tooling.md` before external positioning, recording:
 
-- TorchAO `quant_logger`, `compute_error`, `kernel_preference` tests, and the maintained
-  cross-release checkpoint harness;
+- TorchAO `quant_logger`, `compute_error`, `kernel_preference` tests, and the nearest verified
+  exact checkpoint round-trip precedent; the prior claim of a maintained cross-release harness
+  was investigated and explicitly corrected as unverified;
 - PyTorch numeric suite/minifiers, vLLM `check_logprobs_close`, and evaluation harnesses;
 - Ekka, ddmin, C-Reduce, HDD/Perses, Shrinkray, halfempty, swarm testing, NNSmith, and Tzer;
 - what each covers, what it does not, and which ideas were deliberately deferred.
@@ -735,6 +771,78 @@ digest, or unavailable required field is not trusted admission.
 ---
 
 ## 10. Revision history
+
+**Revision 17 (2026-08-24)** — closes the generator's retained-choice execution gap and adds a
+detached campaign consumer. `crates/gen` can regenerate clean or provisionally perturbed fixtures
+from an exact caller-supplied `u64` sequence through the same validity-by-construction path used by
+the pinned RNG. It rejects underflow and unused trailing choices with typed positions/counts,
+borrows supplied input, and documents the origin seed as non-authoritative for mutated sequences.
+The CLI can now verify a persisted ground-truth tree with fixed inventory, symlink/type rejection,
+bounded reads, strict parsing, and exact artifact-to-manifest binding before emitting the original
+canonical manifest bytes. Neither mechanism supplies trusted replay, a reduction oracle, candidate
+execution, comparison policy, or Gate A item-5/6/8/9 evidence.
+
+**Revision 16 (2026-08-24)** — completes W2.2's aggregate identity boundary. The strict
+`inferspec.fault-ground-truth-campaign` manifest binds contiguous ordinals and seeds, unique fixture
+identities, the reviewed generator/RNG identity, one common choice-sequence digest per entry,
+exactly five semantic artifact references per entry, complete descriptive classifications, and
+domain-separated corpus and campaign digests.
+Its enforced layer-zero target uses position one when evaluated and position zero otherwise,
+retaining the self-only-mask empty-prior equivalent control. Campaign derivation reuses one verified
+fixture replay and one clean reference run across the five independent fault evaluations. A bounded
+CLI surface atomically persists the manifest and all referenced canonical artifacts outside the
+workspace, then emits the same manifest bytes. Detached artifacts have an exact verification API.
+This is ground-truth identity only: W1.P, W2.3, W2.5, candidate visibility,
+detection/localization rates, negative-control alerts, and Gate A items 5/6 remain open.
+
+**Revision 15 (2026-08-24)** — completes the five mathematical reference fault semantics without
+reinterpreting the generator's provisional source-weight labels. It adds key-only position advance
+at the original cache slot, omission of an already-computed MLP residual contribution, and a
+self-only attention-eligibility fault whose raw finite scores stay unchanged and whose first
+possible difference is probabilities. The schema now records an eligible instance's actual first
+bit-differing closed observation, covering the valid `RoPE` case where query bits stay equal but key
+bits differ. `inferspec-ground-truth` replays and republishes the seed in bounded temporary storage,
+requires exact fixture identity and reviewed family provenance, runs clean/faulted references, and
+derives classification rather than trusting the caller. Physical cache-slot movement and missing
+tensor artifacts remain separate questions. Campaign/corpus identity, candidate visibility,
+detection/localization evidence, comparison policy, and Gate A items 5/6 remain open.
+
+**Revision 14 (2026-08-24)** — corrects the WI-1 materializer's generator identity: immutable
+execution provenance now uses the source-controlled reviewed-profile family identity, while full
+seed and exact ordered choices move to the separate `inferspec.fault-ground-truth` artifact. The
+generator retains those choices for replay/reduction, and the artifact uses full-range decimal
+strings, a closed `ChaCha8Rng` 0.9.0 identity, same-fixture clean control, earliest possible
+observation, observation-surface availability, and explicit eligible/equivalent/non-triggered
+classification. W2.2 now has two mathematical operators, `RoPE` position offset and true Q-matrix
+transposition. Attention masking is deliberately deferred because exact eligibility suppression
+conflicts with the current finite-only score-observation ABI. The historical item-1 evidence stays
+pinned to `f6e1046`; future corrected bundles necessarily have different content identities. No
+admission rule, candidate visibility, campaign verdict, comparison policy, or Gate A item 5/6
+status changes.
+
+**Revision 13 (2026-08-24)** — completes R1's primary-source prior-art record and W2.1's
+policy-inert SQNR, margin, and top-k localization metrics. R1 also supersedes Revision 4's current
+maintenance claim: TorchAO's present tree verifies exact same-checkout checkpoint round trips, but
+the named cross-release harness was not found and is no longer asserted as maintained. It corrects
+Revision 9's characterization
+of the generator's five labels: the existing code performed provisional source-weight
+perturbations, not the named runtime fault semantics, and same-seed clean/perturbed generation did
+not preserve one base-weight stream. The pairing bug and documentation are corrected. The accepted
+`decisions/w2-fault-ground-truth.md` also adds the first bounded semantic operator: an opt-in
+mathematical reference `RoPE` position offset whose earliest possible affected observation is the
+selected layer's `q_post_rope`; observationally invariant fixtures still require explicit
+equivalent/non-triggered classification. W2.2 remains incomplete, and Gate A items 5 and 6 remain
+open; there is still
+no candidate injection, detection/localization campaign, comparison-policy change, or product
+claim.
+
+**Revision 12 (2026-08-24)** — accepts the execution-surface course correction in
+`decisions/gate-a-course-correction.md`, completes WI-1's generator-to-bundle bridge and bounded
+canonical campaign CLI, and records WI-2's single predeclared seed-0 campaign in
+`decisions/gate-a-item-1-evidence.md`. The campaign attempted, structurally validated, published,
+and uniquely identified 1,000 of 1,000 fixtures with zero typed failures. Gate A item 1 is now
+satisfied. Items 2, 4, 5, 6, 8, and 9 remain open; no verdict, replay, adapter, reduction,
+localization, or conformance claim changes.
 
 **Revision 11 (2026-08-22)** — accepts and implements the two W1.1b successors:
 `decisions/w1-1b-candle-closure-contract.md` (bin-target closure subject, dedicated witnessed

@@ -251,8 +251,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "inferspec-campaign"
+version = "0.1.0"
+dependencies = [
+ "inferspec-fixture",
+ "inferspec-gen",
+ "inferspec-schema",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "inferspec-cli"
 version = "0.1.0"
+dependencies = [
+ "inferspec-fixture",
+ "inferspec-gen",
+ "inferspec-ground-truth",
+ "inferspec-normalize",
+ "inferspec-oracles",
+ "inferspec-provenance",
+ "inferspec-reference-adapter",
+ "inferspec-runner",
+ "inferspec-schema",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "inferspec-closure"
@@ -283,10 +311,28 @@ name = "inferspec-gen"
 version = "0.1.0"
 dependencies = [
  "inferspec-fixture",
+ "inferspec-provenance",
+ "inferspec-reference",
  "inferspec-schema",
  "rand",
  "rand_chacha",
+ "safetensors",
+ "serde_json",
  "tempfile",
+ "thiserror",
+]
+
+[[package]]
+name = "inferspec-ground-truth"
+version = "0.1.0"
+dependencies = [
+ "inferspec-fixture",
+ "inferspec-gen",
+ "inferspec-provenance",
+ "inferspec-reference",
+ "inferspec-schema",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]
@@ -338,6 +384,10 @@ dependencies = [
 [[package]]
 name = "inferspec-reduce"
 version = "0.1.0"
+dependencies = [
+ "inferspec-gen",
+ "inferspec-schema",
+]
 
 [[package]]
 name = "inferspec-reference"

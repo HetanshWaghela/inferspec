@@ -40,7 +40,7 @@ const CANDLE_BUILD_REQUEST: &[u8] =
 // hex, so the reviewed measurement itself stays readable and the recipe stays
 // enforced by tests.
 //
-// Reference lane (2026-08-21 evidence run, revision 09b8a5b): only the
+// Reference lane (2026-08-21 evidence run, revision c49d3d6): only the
 // explicit `mul_add` anchor contracted; every plain expression kept separate
 // multiply/add; no fast-math reassociation attribute appeared.
 //
@@ -277,6 +277,15 @@ impl ReviewedExecutionProfile {
     #[must_use]
     pub const fn id(&self) -> &ReviewedProfileId {
         &self.id
+    }
+
+    /// Returns the source-controlled generator identity required by this profile.
+    ///
+    /// This value is one input to admission, not execution authority or proof
+    /// that a local generator implementation matches the reviewed identity.
+    #[must_use]
+    pub fn generation_identity(&self) -> GenerationIdentity {
+        self.expected_generator()
     }
 
     /// Returns the present fail-closed availability of this profile.
