@@ -816,7 +816,7 @@ observation, observation-surface availability, and explicit eligible/equivalent/
 classification. W2.2 now has two mathematical operators, `RoPE` position offset and true Q-matrix
 transposition. Attention masking is deliberately deferred because exact eligibility suppression
 conflicts with the current finite-only score-observation ABI. The historical item-1 evidence stays
-pinned to `8522f68`; future corrected bundles necessarily have different content identities. No
+pinned to `f6e1046`; future corrected bundles necessarily have different content identities. No
 admission rule, candidate visibility, campaign verdict, comparison policy, or Gate A item 5/6
 status changes.
 

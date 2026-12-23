@@ -421,7 +421,7 @@ llama.cpp then supplies the more independent execution path and richer dispatch 
   GNU-style archive selection on Windows; `29423845985` exposed upstream warnings under `cl.exe`
   `/WX`; `29425075874` exposed disabled bridge exceptions under clang-cl; and `29475731573` exposed
   the missing Advapi32 import after audited `/EHs` compilation. Run `29477859607` at
-  `2a57aed1770938eeab7c17ff678c5e511bcd903b` completed with seven green jobs and only UBSan red.
+  `312eaff4d3f5d4770881f015be8b61252a678b3e` completed with seven green jobs and only UBSan red.
   Windows job `87554683301` used clang-cl 20.1.8 for `x86_64-pc-windows-msvc`, passed the exact `.lib`
   archive and Advapi32 boundary checks, had no unresolved or other `LNK` diagnostics, and passed all
   36 tests in debug and release.

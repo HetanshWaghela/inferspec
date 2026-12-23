@@ -16,7 +16,7 @@
 - **Decision owner:** InferSpec architect (delegated authority exercised 2026-08-24)
 - **Date:** 2026-08-23
 - **Audit:** Adversarially audited 2026-08-23. Every quantitative claim in §2 was independently
-  re-derived from the repository at `268f08c` and reproduced exactly. Findings are incorporated.
+  re-derived from the repository at `38fde59` and reproduced exactly. Findings are incorporated.
 
 ---
 
@@ -41,7 +41,7 @@ It proposes no weakening of any oracle, tolerance, invariant, or acceptance crit
 
 ---
 
-## 2. Repository state (measured 2026-08-23 at `268f08c`)
+## 2. Repository state (measured 2026-08-23 at `38fde59`)
 
 ### 2.1 Quality gates: all green
 
@@ -63,7 +63,7 @@ clippy, `todo` and `unimplemented` denied at lint level, zero TODO markers in tr
 
 Counting method for the W1.1b span: case-insensitive `w1.1b` match on the commit subject between
 2026-07-26 and 2026-08-23 yields **21** commits. A strict `W1.1b:` subject-prefix match yields
-**20**; the difference is `04de5d5`, the Revision 11 plan record. Both counts support the same
+**20**; the difference is `f99c5e8`, the Revision 11 plan record. Both counts support the same
 conclusion.
 
 Provenance and build-integrity subsystem:
@@ -272,20 +272,20 @@ anchored in a transparency log. The adjacent critique, that the controlled-build
 
 ### P1. Pause the W1.1b successor chain at its current state
 
-Freeze `crates/provenance`, `crates/closure`, and `tools/w1_1b_controlled_build.py` at `268f08c`.
+Freeze `crates/provenance`, `crates/closure`, and `tools/w1_1b_controlled_build.py` at `38fde59`.
 
 The previous status notes named **three** next steps. Their disposition under this proposal:
 
 | Previous next step | Disposition |
 |---|---|
-| 1. Shared-cache component identity successor | **Already complete** at `268f08c`. `admission.rs` accepts `ClosureStatus::CacheResident`. Keep as-is. |
+| 1. Shared-cache component identity successor | **Already complete** at `38fde59`. `admission.rs` accepts `ClosureStatus::CacheResident`. Keep as-is. |
 | 2. Candle native-component proof design (`NativeToolchain` / `NativeIsa`) | **PAUSED.** Do not begin. |
 | 3. W1.2 replay mechanics (verified-private-copy launch binding, typed no-verdicts, canonical JSON output) | **PAUSED**, and explicitly named as paused. W1.2 is not closure work; it is a separate `plan.md` workstream. It is neither authorized nor silently in-scope under this record. It becomes reachable only after item 8 exists. |
 
 Trusted admission stays fail-closed on macOS. That is honest, already documented, and blocks no
 Gate A item other than 9, which is blocked behind item 8 regardless.
 
-**Pausing is verified free.** `plan.md` Revision 11 describes `268f08c` as completing both real
+**Pausing is verified free.** `plan.md` Revision 11 describes `38fde59` as completing both real
 profiles "as complete sets," not a mid-flight state, and no code downstream of
 `crates/provenance` or `crates/closure` depends on further successors. WI-1 in particular does
 not.
@@ -411,7 +411,7 @@ none. The disposition is NARROW (§ header).
 
 ### WI-1. Generator-to-bundle bridge and campaign driver
 
-**Status:** COMPLETE at `8522f68` on 2026-08-24. The bridge emits real safetensors and honest
+**Status:** COMPLETE at `f6e1046` on 2026-08-24. The bridge emits real safetensors and honest
 generation-only provenance; the bounded CLI emits a strict-canonical descriptive summary.
 
 **Delivers:** the execution surface Gate A items 1, 4, 5 and 6 all require.

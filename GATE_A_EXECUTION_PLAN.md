@@ -2,7 +2,7 @@
 
 - **Status:** implementation plan; subordinate to accepted repository decisions
 - **Prepared:** 2026-08-25
-- **Baseline:** `2eda9ab83a2c0c0e29525b3cae80f55b1aa2549f`
+- **Baseline:** `023f9acfc1158471134d3d28535475ae83bd9eb5`
 - **Disposition:** `NARROW` — finish the scientific execution surface before extending provenance
 - **Primary outcome:** satisfy the remaining Gate A evidence items without weakening F-10
 - **Audience:** contributors, reviewers, and the human decision owner
@@ -60,7 +60,7 @@ callers demonstrate the same contract.
 At plan creation:
 
 - branch: `feat/llama-cpp-proof-spike`;
-- HEAD: `2eda9ab` (`DECISION: freeze W1.P metric derivation`);
+- HEAD: `023f9ac` (`DECISION: freeze W1.P metric derivation`);
 - local branch: 17 commits ahead of its tracked remote;
 - modified: `crates/schema/src/identity.rs`, `crates/schema/src/lib.rs`;
 - untracked: `crates/schema/src/comparison_calibration.rs`,

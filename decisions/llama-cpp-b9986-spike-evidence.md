@@ -162,7 +162,7 @@ project bridge, where C++ exceptions were disabled. Run `29475731573` compiled t
 audited `/EHs` and correct `.lib` archives, then failed the final Rust link because the manually
 linked static closure omitted `advapi32.lib`.
 
-Run `29477859607` at commit `2a57aed1770938eeab7c17ff678c5e511bcd903b` completed with seven green
+Run `29477859607` at commit `312eaff4d3f5d4770881f015be8b61252a678b3e` completed with seven green
 jobs and only the known UBSan job red. Windows job `87554683301` used clang-cl 20.1.8 targeting
 `x86_64-pc-windows-msvc`, passed the exact `.lib` archive contract and Advapi32 boundary test,
 linked without unresolved symbols or other `LNK` diagnostics, and passed all 36 tests in both debug

@@ -40,7 +40,7 @@ const CANDLE_BUILD_REQUEST: &[u8] =
 // hex, so the reviewed measurement itself stays readable and the recipe stays
 // enforced by tests.
 //
-// Reference lane (2026-08-21 evidence run, revision 09b8a5b): only the
+// Reference lane (2026-08-21 evidence run, revision c49d3d6): only the
 // explicit `mul_add` anchor contracted; every plain expression kept separate
 // multiply/add; no fast-math reassociation attribute appeared.
 //

@@ -153,7 +153,7 @@ opt-in faulted path, not a redefinition of clean R5 attention.
 ## 7. Historical item-1 evidence
 
 The 1,000/1,000 structural-validity campaign remains exact historical evidence at its recorded
-implementation commit `8522f68`. Its bundles used the former provenance identity recipe, so a
+implementation commit `f6e1046`. Its bundles used the former provenance identity recipe, so a
 future campaign at the corrected implementation will have different fixture and corpus identities.
 The old corpus identity must not be described as reproducible from current HEAD, rewritten, or
 silently compared with a new run. This correction changes no recorded attempted/valid/published

@@ -30,9 +30,9 @@ acceptance criterion.
 
 ## Repository state audited
 
-The code and evidence were audited at `0dc42b3` on
+The code and evidence were audited at `d962731` on
 `feat/llama-cpp-proof-spike`. That commit adds only the requested execution plan and README link;
-the implementation under audit is otherwise the preceding `0ef1402` tree.
+the implementation under audit is otherwise the preceding `0e57614` tree.
 
 The root workspace includes the reference adapter but excludes the Candle and llama.cpp nested
 workspaces. `cargo metadata --no-deps --format-version=1 --locked` lists

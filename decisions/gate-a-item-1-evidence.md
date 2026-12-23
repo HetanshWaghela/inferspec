@@ -3,7 +3,7 @@
 - **Status:** SATISFIED by the single predeclared campaign below.
 - **Date:** 2026-08-24
 - **Gate criterion:** 1,000 generated fixtures are structurally valid.
-- **Implementation revision:** `8522f68c7f32c4b70b43d178d66228546efac747`
+- **Implementation revision:** `f6e10462a26b6ade4b142ef8ad1e9c6d5b9f5bd9`
   (`WI-1: materialize generated fixtures and add campaign CLI`)
 - **Scope:** generation, schema validation, real-safetensors materialization, verified
   content-addressed publication, and descriptive corpus identity only.

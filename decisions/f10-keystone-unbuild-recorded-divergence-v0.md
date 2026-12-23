@@ -126,7 +126,7 @@ subject. So:
 
 - The **divergence evidence is real** (run-ids, metrics, `relation` are genuinely computed
   from adapter output).
-- The **build/closure identity capture is a stub** introduced in WP-03 (`619946c`), with no
+- The **build/closure identity capture is a stub** introduced in WP-03 (`068ce70`), with no
   `TODO`/`FIXME` marker and not flagged by the WP-03 review. It claims `state: recorded`
   with a fake constant digest, in violation of
   [`w1-p-comparison-calibration-preregistration.md`](w1-p-comparison-calibration-preregistration.md)

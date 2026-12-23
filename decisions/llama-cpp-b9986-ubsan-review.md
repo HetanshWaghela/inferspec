@@ -29,7 +29,7 @@ with unsuppressed halt-on-first-error UBSan. Model execution stopped in `ggml-cp
 `ggml_vec_dot_t`, whose corresponding parameters are `const void *`. C permits conversion between
 function pointer types but calling through an incompatible type is undefined behavior.
 
-Run `29477859607` at commit `2a57aed1770938eeab7c17ff678c5e511bcd903b` confirmed the same result
+Run `29477859607` at commit `312eaff4d3f5d4770881f015be8b61252a678b3e` confirmed the same result
 after Windows portability closure: seven jobs were green and only the unsuppressed UBSan job was
 red. UBSan reported exactly one known runtime error at `ggml-cpu.c:1243:21` through
 `ggml_vec_dot_f32`, with no new sanitizer class.

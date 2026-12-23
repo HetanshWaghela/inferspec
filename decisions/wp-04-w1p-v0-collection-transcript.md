@@ -10,12 +10,12 @@
 
   | Commit | Subject | Role in WP-04 |
   |---|---|---|
-  | `1b51151` | add replay subcommand and reviewed execution path | `RealExecutor` driving the runner + scalar reference subprocess, `RecordedProvenance`, `--reference-adapter`/`--candidate-adapter` flags, `resolve_adapter_path`, and the real-adapter roster test (in `crates/cli/src/calibration.rs`). Committed by a concurrent WP-06 agent under a WP-06 subject line; the WP-04 execution surface code is this agent's and this transcript records that provenance. |
-  | `4f1bd15` | add replay subcommand tests and self-contained replay path | `crates/cli/Cargo.toml` gains `inferspec-provenance` (real dep) and `inferspec-reference-adapter` + `serde_json` (dev-deps) required by the real collection surface. Also committed by the concurrent WP-06 agent. |
-  | `c4b71de` | complete real scalar collection surface with constructed-control constructor | `NormalizedRun::for_constructed_control` (the narrow production constructor for the constructed exact-tie / near-tie controls, ordinals 24–32), the `Cargo.lock` resolution entries, and the load-robust real-adapter roster test. |
+  | `63d7d05` | add replay subcommand and reviewed execution path | `RealExecutor` driving the runner + scalar reference subprocess, `RecordedProvenance`, `--reference-adapter`/`--candidate-adapter` flags, `resolve_adapter_path`, and the real-adapter roster test (in `crates/cli/src/calibration.rs`). Committed by a concurrent WP-06 agent under a WP-06 subject line; the WP-04 execution surface code is this agent's and this transcript records that provenance. |
+  | `62d070c` | add replay subcommand tests and self-contained replay path | `crates/cli/Cargo.toml` gains `inferspec-provenance` (real dep) and `inferspec-reference-adapter` + `serde_json` (dev-deps) required by the real collection surface. Also committed by the concurrent WP-06 agent. |
+  | `5be7dbd` | complete real scalar collection surface with constructed-control constructor | `NormalizedRun::for_constructed_control` (the narrow production constructor for the constructed exact-tie / near-tie controls, ordinals 24–32), the `Cargo.lock` resolution entries, and the load-robust real-adapter roster test. |
 
   This record does not relabel the two WP-06-subject commits; it documents that the WP-04 real
-  collection surface lives across them and is completed by `c4b71de`.
+  collection surface lives across them and is completed by `5be7dbd`.
 
 - **Scope:** real scalar reference-adapter execution only. The Candle candidate adapter is not
   buildable on this host (aarch64 fullfp16 assembler error), so the five clean-cross
