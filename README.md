@@ -1,105 +1,128 @@
-# InferSpec
+<h1 align="center">InferSpec</h1>
 
-InferSpec is a differential-testing harness for LLM inference engines. It generates small random
-Llama-style models, runs the same model and prompt through a float64 scalar reference and through
-real engines, and compares what comes out. It is written in Rust, with thin C++ bridges where an
-engine requires one.
+<p align="center">
+  <b>Differential testing for LLM inference engines.</b><br>
+  Do engines like llama.cpp, Candle and vLLM actually compute the same function?<br>
+  InferSpec checks engines against an exact float64 reference, and refuses to call anything a bug until it knows what normal noise looks like.
+</p>
 
-**Status: early proof phase. The last commit is from late August 2026 and the project has been
-paused since September. It makes no conformance claim about any engine.** The results so far are
-listed below, with what each one does and does not show.
+<p align="center">
+  <img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue">
+  <img alt="Rust 1.94" src="https://img.shields.io/badge/rust-1.94-orange">
+  <img alt="Status: early proof phase" src="https://img.shields.io/badge/status-early%20proof%20phase-lightgrey">
+</p>
+
+---
 
 ## The problem
 
-Inference engines say they support an architecture, a numeric mode or a cache behavior. Few
-checks pin down whether two engines, or two releases of one engine, compute the same function.
-Support claims are usually backed by per-engine test suites, end-to-end quality evals, or output
-closeness under tolerances chosen to absorb legitimate float differences. None of that states what
-function the engine is supposed to compute, so a real bug, such as a position offset in RoPE, a
-transposed weight or a KV-cache key written at the wrong position, can sit inside the tolerance and
-look like float noise.
+Inference engines say they support an architecture, a precision or a cache mode. Each one backs
+that up with its own tests, quality evals, or "outputs are close" checks under tolerances chosen to
+absorb legitimate float differences. None of that says what function the engine is supposed to
+compute. So a real bug, like a RoPE position offset, a transposed weight or a KV-cache key written
+at the wrong position, can sit inside the tolerance and look exactly like float noise.
 
-InferSpec tries to make "supports X" a checkable statement:
+InferSpec turns "supports X" into something you can check.
 
-- **A written-down reference.** A scalar float64 reference with fixed semantics for the supported
-  model family (dense decoder-only, GQA, RMSNorm, half-split RoPE, SwiGLU, greedy decoding), plus
-  an independent Python re-implementation (`validators/v0`) used to check the reference itself.
-- **Generated models.** A seeded generator that produces tiny, valid-by-construction models and
-  scenarios, stored by content hash.
-- **Planted faults with known answers.** Five semantic faults (RoPE position, weight
-  transposition, KV key position advance, omitted MLP output, self-only attention mask) can be
-  injected into the reference, so the harness can be scored on whether it sees them and where.
+## How it works
+
+```mermaid
+flowchart LR
+    G["Seeded generator<br/>tiny Llama-style models"] --> R["float64 scalar reference<br/>(exact answer)"]
+    G --> A["Engine adapters<br/>Candle · llama.cpp"]
+    F["5 planted faults<br/>with known answers"] --> R
+    R --> C{"Compare<br/>final logits"}
+    A --> C
+    C --> N["Noise floor first:<br/>how much does each engine<br/>differ from itself?"]
+    N --> D["Only then: divergence<br/>→ small reproducer"]
+```
+
+- **An exact reference.** A scalar float64 implementation with written-down semantics for the
+  supported family (dense decoder-only, GQA, RMSNorm, half-split RoPE, SwiGLU, greedy decoding),
+  checked in turn by an independent Python re-implementation in [`validators/v0`](validators/v0).
+- **Generated models.** A seeded generator builds tiny, valid-by-construction models and scenarios,
+  stored by content hash, so every case can be replayed exactly.
+- **Planted faults.** Five semantic faults can be injected into the reference: RoPE position,
+  weight transposition, KV key position advance, omitted MLP output and a self-only attention mask.
+  That lets the harness itself be scored on whether it notices them, and where.
 - **Isolated engines.** Each engine runs as a resource-bounded subprocess behind a versioned,
-  canonical-JSON adapter protocol. The observation interface is final logits, with optional hidden
-  states.
-- **No verdict without a measured noise floor.** The comparison policy is deliberately
-  "unavailable". Today the strongest statement the harness can make about two runs is "identical"
-  or "not identical", plus descriptive numbers. A tolerance may only appear after a preregistered
-  calibration measures how much correct runs differ from each other. The project's success
-  criterion also requires a demonstrably low false-alarm rate on negative controls.
-
-## Status
-
-The first milestone has nine acceptance criteria (the repository calls it Gate A). **Three are
-met**: 1,000 generated fixtures are structurally valid; the Rust reference and the independent
-Python validator agree on the golden cases; and same-engine repeatability is checked before any
-cross-engine comparison is allowed. **Six are open**, among them: adapter load rates, a clean pair
-of engines with no unresolved divergence, detection and localization of the planted faults, and
-the reducer that turns a divergence into a small stock-build reproducer. A reducer core exists, but
-reducing a real divergence and replaying the reduced reproducer with one command have not been
-demonstrated.
-
-Work stopped with the cross-engine comparison blocked on a known defect: the build and dependency
-identity recorded for each engine in the calibration manifest is still a placeholder. It is
-recorded as a defect in the
-[Candle divergence record](decisions/f10-keystone-unbuild-recorded-divergence-v0.md), not hidden.
+  canonical-JSON adapter protocol. The observation is the final logits, with optional hidden states.
+- **No verdict without a noise floor.** The comparison policy is deliberately unavailable. Until a
+  preregistered calibration measures how much correct runs differ from each other, the strongest
+  thing the harness will say about two runs is "identical" or "not identical", plus descriptive
+  numbers.
 
 ## Results so far
 
-**Candle CPU (f32) against the scalar reference, 5 calibration cases.** On all five, the top-5
-tokens agree in both membership and rank, the final logits differ, and each side is deterministic
-across 3 runs. This is a descriptive observation, not a finding about Candle: no tolerance has
-been chosen, so the harness does not label the difference as noise or as a bug. The build identity
-recorded for these runs is the placeholder described above, and the collected artifact is not
-checked in because it is host-build-sensitive; the per-case table is in the
-[decision record](decisions/f10-keystone-unbuild-recorded-divergence-v0.md).
+| Engine | What ran | What we saw | What it means |
+|---|---|---|---|
+| **Candle** (CPU, f32) | 5 calibration cases against the reference | Top-5 tokens agree in membership and rank. Final logits differ. Each side is deterministic across 3 runs. | A real, repeatable gap. Bug or noise is still open, because no tolerance has been set yet. [Record](decisions/f10-keystone-unbuild-recorded-divergence-v0.md) |
+| **llama.cpp** b9986, b10107 | Adapter under unsuppressed UBSan | `applying non-zero offset 96 to null pointer` in `incr_ptr_aligned`, reached via `ggml_graph_nbytes`. Still present in b10107. | Undefined behavior in ggml's graph-size calculation, not yet reported upstream. The adapter is paused rather than suppressed. [Review](decisions/llama-cpp-b9986-ubsan-review.md) · [Retest](decisions/llama-cpp-b10107-ubsan-retest.md) |
+| **Generator** | 1,000 generated fixtures | All structurally valid and unique, zero failures. | Structural validity only. Says nothing about engines. [Evidence](decisions/gate-a-item-1-evidence.md) |
 
-**llama.cpp b9986 and b10107 under UBSan.** Running the adapter with unsuppressed UBSan on b9986
-stops at `applying non-zero offset 96 to null pointer` in `incr_ptr_aligned`, reached through
-`ggml_graph_nbytes` while `llama_init_from_model` reserves its graph. The same helper is
+<details>
+<summary>More detail on the llama.cpp finding and the Candle caveat</summary>
+
+<br>
+
+**llama.cpp.** The report fires while `llama_init_from_model` reserves its graph. The helper is
 byte-identical in b10107, and a direct call to `ggml_graph_overhead_custom` on an unmodified,
-UBSan-built b10107 hits the same report, so the finding is still present at b10107. A second
-upstream family appeared once the first was removed with a local patch: calls through
-mismatched function pointer types (`ggml_vec_dot_f32` called as `ggml_vec_dot_t`, at
-`ggml-cpu.c:1243`; the b9986 source has 58 such casts). The llama.cpp adapter is therefore
-paused rather than suppressed. The graph-size finding has not been reported upstream yet. The
-function-pointer cast family was reported upstream in 2024 (issue 6202) and closed by stale
-automation without a fix. See the [b9986 review](decisions/llama-cpp-b9986-ubsan-review.md) and the
-[b10107 retest](decisions/llama-cpp-b10107-ubsan-retest.md).
+UBSan-built b10107 hits the same report. Once that one was removed with a local patch, a second
+upstream family appeared: calls through mismatched function pointer types (`ggml_vec_dot_f32`
+called as `ggml_vec_dot_t` at `ggml-cpu.c:1243`; the b9986 source has 58 such casts). That family
+was reported upstream in 2024 (issue 6202) and closed by stale automation without a fix.
 
-**1,000 generated fixtures.** All 1,000 are structurally valid and unique, with zero failures. This
-is structural validity only. It says nothing about engine execution or conformance. See the
-[evidence record](decisions/gate-a-item-1-evidence.md).
+**Candle.** The build and dependency identity recorded for these runs is still a placeholder, a
+known defect logged in the decision record rather than hidden. The collected artifact is not
+checked in because it depends on the host build; the per-case table is in the record.
 
-## Build and test
+</details>
 
-Prerequisites:
+## Status
 
-- `rustup`. The repository pins Rust 1.94.0 and the components it needs.
-- Python 3.9 or newer for the independent validator and the research tooling. Set
-  `INFERSPEC_PYTHON` if the interpreter is not available as `python3` or `python`.
-- `cargo-deny` for the dependency-policy check.
-- For the llama.cpp adapter only: `clang`, `cmake` and `ninja`. The root workspace does not build
-  llama.cpp or Candle.
+Early proof phase. Work paused in September 2026; the next step is measuring engine noise floors on
+GPU. **InferSpec makes no conformance claim about any engine.**
 
-Clone with submodules, because the llama.cpp sources are a pinned submodule:
+The first milestone ("Gate A") has nine acceptance criteria. **Three are met:**
+
+- [x] 1,000 generated fixtures are structurally valid
+- [x] The Rust reference and the independent Python validator agree on the golden cases
+- [x] Same-engine repeatability is checked before any cross-engine comparison is allowed
+
+**Six are open**, among them:
+
+- [ ] Adapter load rates
+- [ ] A clean pair of engines with no unresolved divergence
+- [ ] Detection and localization of the planted faults
+- [ ] Reducing a real divergence to a small stock-build reproducer, replayable with one command (a reducer core exists)
+
+Next up:
+
+1. Measure each engine's noise floor on GPU (Candle CUDA, llama.cpp CUDA): repeated runs, batch
+   sizes, threads, GPU generations.
+2. Add a vLLM adapter and run cross-engine campaigns on the same cases.
+3. Reduce every divergence above the floor to a small reproducer, and report the ggml UBSan finding
+   upstream.
+
+## Quickstart
 
 ```sh
 git clone --recurse-submodules https://github.com/HetanshWaghela/inferspec
 cd inferspec
+cargo test --workspace --all-features --locked
+
+# generate 10 fixtures into a store outside the checkout
+cargo run --locked --bin inferspec -- generate --count 10 --seed 0 --store /tmp/inferspec-store
 ```
 
-Quality gates. These are the checks CI runs:
+You need `rustup` (the repo pins Rust 1.94.0) and Python 3.9+ for the independent validator. The
+llama.cpp adapter also needs `clang`, `cmake` and `ninja`; the root workspace builds neither
+llama.cpp nor Candle. Set `INFERSPEC_PYTHON` if Python isn't on your path as `python3` or `python`.
+
+<details>
+<summary>All quality gates (what CI runs)</summary>
+
+<br>
 
 ```sh
 cargo fmt --all --check
@@ -114,16 +137,90 @@ python3 research/product-validation/tools/dv01_validator.py check-policy \
   research/product-validation/policy/dv01-v0-draft.json
 ```
 
-The Candle and llama.cpp adapters are separate Cargo workspaces. Their checks use the same
-commands with `--manifest-path adapters/candle/Cargo.toml` or
-`--manifest-path adapters/llama-cpp/Cargo.toml`; see `.github/workflows/ci.yml` for the exact
-steps, including the sanitizer jobs. The Candle adapter needs an extra `+fp16` target feature on
-Apple AArch64 (see the build-evidence section below). CI is currently manual
-(`workflow_dispatch`).
+The Candle and llama.cpp adapters are separate Cargo workspaces: run the same commands with
+`--manifest-path adapters/candle/Cargo.toml` or `--manifest-path adapters/llama-cpp/Cargo.toml`.
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) has the exact steps, including the sanitizer
+jobs. The Candle adapter needs an extra `+fp16` target feature on Apple AArch64. CI is currently
+manual (`workflow_dispatch`).
 
-Generated fixtures, run artifacts, and engine outputs must not be committed unless they have been
-explicitly promoted into the public test corpus. Never place credentials in adapter environments or
+Generated fixtures, run artifacts and engine outputs are never committed unless they have been
+explicitly promoted into the public test corpus. Never put credentials in adapter environments or
 fixture bundles.
+
+</details>
+
+<details>
+<summary>CLI: fixture and ground-truth campaigns</summary>
+
+<br>
+
+**Structural fixtures.** Constructs, validates, materializes and content-addresses a bounded
+campaign. The store must be a dedicated path outside the checkout, and `--count` is capped at 1,000:
+
+```sh
+cargo run --locked --bin inferspec -- generate \
+  --count 1000 --seed 0 --store /absolute/path/outside/inferspec
+```
+
+Stdout is one strict-canonical JSON document (no trailing newline) with the generation counts and a
+path-independent corpus identity. This is structural evidence only, not engine execution or
+conformance.
+
+**Ground truth.** Replay-binds the five planted faults for each fixture and publishes a strict
+manifest plus every referenced artifact:
+
+```sh
+cargo run --locked --bin inferspec -- ground-truth \
+  --count 10 --seed 0 \
+  --store /absolute/path/outside/inferspec-fixtures \
+  --artifacts /absolute/path/outside/inferspec-ground-truth
+```
+
+Both paths must be dedicated, non-overlapping locations outside the checkout, and the artifact path
+must not exist yet. The output holds `manifest.canonical.json` and five files per entry under
+`artifacts/<ordinal>/`. Publication is all-or-nothing, and the fixture store can keep a verified
+prefix so a failed run resumes safely. A 1,000-entry run is heavy (up to 6,000 scalar reference
+evaluations) and never starts by default. The output is mathematical ground truth only: never
+candidate results, policy, localization rates or a verdict.
+
+**Verify a published tree** without regenerating anything:
+
+```sh
+cargo run --locked --bin inferspec -- verify-ground-truth \
+  --artifacts /absolute/path/to/inferspec-ground-truth
+```
+
+It accepts only the exact manifest and five-artifact inventory, rejects symlinks and non-regular
+entries, bounds every read, parses strict canonical JSON and checks every artifact against the
+manifest. On success it prints the verified manifest bytes exactly. It is a read-only integrity
+check; it does not re-establish replay-derived fields or any candidate result.
+
+</details>
+
+<details>
+<summary>Reproducible Rust build evidence</summary>
+
+<br>
+
+The source-controlled launcher is the only build-evidence path for the Rust ISA settings. It rejects
+ambient compiler and target-flag overrides before Cargo starts, runs fixed locked root and Candle
+requests, and leaves a JSON report in a temporary directory:
+
+```sh
+python3 tools/w1_1a_rust_isa_evidence.py
+```
+
+The accepted Candle exception is available only on the reviewed Apple AArch64 host and target, with
+the accepted lockfile bytes and a positive FP16 capability probe. Generic host-support compilation
+and target-only `+fp16` compilation are recorded separately. Direct Cargo commands are not build
+evidence. The generic-only Candle control is a fixed negative control and must fail with the
+expected `fullfp16` diagnostic:
+
+```sh
+python3 tools/w1_1a_rust_isa_evidence.py --candle-generic-control
+```
+
+</details>
 
 ## Repository layout
 
@@ -139,120 +236,46 @@ fixture bundles.
 | `crates/normalize` | Turns adapter output into canonical observations and run identities |
 | `crates/oracles` | Comparison oracles: exact equality, exact-tie handling, repeatability gate |
 | `crates/campaign` | Campaign driver scaffolding |
-| `crates/reduce` | Reducer core (a delta-debugging style reducer over generator choices) |
+| `crates/reduce` | Reducer core (delta-debugging style, over generator choices) |
 | `crates/provenance`, `crates/closure` | Build and execution identities, including Apple dyld closure resolution |
 | `crates/cli` | The `inferspec` binary: `generate`, `ground-truth`, `verify-ground-truth`, `calibration-collect`, `replay` |
 | `adapters/reference` | Subprocess adapter for the scalar reference |
 | `adapters/candle` | Stock Candle CPU adapter (separate workspace) |
 | `adapters/llama-cpp` | llama.cpp b9986 CPU adapter and C++ bridge (separate workspace, pinned submodule) |
 | `spec/` | Versioned specification boundary: adapter protocol, comparison profile, schemas, invariants |
-| `decisions/` | Design records and evidence records. Accepted records are immutable and are only superseded by later ones |
+| `decisions/` | Design and evidence records. Accepted records are immutable and only superseded by later ones |
 | `validators/v0` | Independent Python validator for the reference's golden cases |
-| `research/product-validation` | Draft protocols and an offline validator for a planned interview study and a historical-bug study. Nothing has been run |
+| `research/product-validation` | Draft protocols for a planned interview study and a historical-bug study. Nothing has been run |
 | `tools/`, `xtask/` | Build-evidence launchers and repository maintenance tasks |
-| `docs/history-rewrite.md` | Note on a 2026-12-23 history rewrite, with a table mapping old commit IDs to new ones |
+| `docs/history-rewrite.md` | Note on the 2026-12-23 history rewrite, mapping old commit IDs to new ones |
 
-Design documents: [`inferspec_final_flexible_plan.md`](inferspec_final_flexible_plan.md) is the
-governing plan (what success means, non-goals, acceptance criteria). [`plan.md`](plan.md) sequences
-the work inside it, and [`GATE_A_EXECUTION_PLAN.md`](GATE_A_EXECUTION_PLAN.md) breaks the first
-milestone into work packages.
+**Design documents:** [`inferspec_final_flexible_plan.md`](inferspec_final_flexible_plan.md) is the
+governing plan (what success means, non-goals, acceptance criteria).
+[`plan.md`](plan.md) sequences the work inside it, and
+[`GATE_A_EXECUTION_PLAN.md`](GATE_A_EXECUTION_PLAN.md) breaks the first milestone into work packages.
 
-## Structural fixture campaigns
+<details>
+<summary>Glossary of labels used in the design records</summary>
 
-The generation command constructs, validates, materializes, and content-addresses a bounded fixture
-campaign. The store must be a dedicated path outside this source workspace:
+<br>
 
-```sh
-cargo run --locked --bin inferspec -- generate \
-  --count 1000 --seed 0 --store /absolute/path/outside/inferspec
-```
-
-`--count` is limited to 1,000. Successful stdout is one strict-canonical JSON document with no
-trailing newline; it records generation counts and a path-independent corpus identity. This is
-structural generation evidence only. It does not establish engine execution, replay, comparison,
-or conformance.
-
-## Mathematical ground-truth campaigns
-
-The ground-truth command replay-binds the fixed five semantic reference faults for each generated
-fixture and publishes a strict campaign manifest plus every exact referenced artifact:
-
-```sh
-cargo run --locked --bin inferspec -- ground-truth \
-  --count 10 --seed 0 \
-  --store /absolute/path/outside/inferspec-fixtures \
-  --artifacts /absolute/path/outside/inferspec-ground-truth
-```
-
-Both paths must be dedicated, non-overlapping locations outside this source workspace, and the
-artifact path must not already exist. The published tree contains `manifest.canonical.json` and
-five files per entry under `artifacts/<ordinal>/`. Publication is all-or-nothing; the
-content-addressed fixture store may retain a verified prefix after a later failure so a run can be
-resumed safely. A 1,000-entry run is explicitly heavy (up to 6,000 scalar reference evaluations)
-and is never started by default.
-
-The manifest binds one common choice-sequence digest, the evaluated-position count, and all five
-artifact digests per fixture. Detached artifact verification does not replay the fixture; only the
-integration binder establishes replay-derived fields. The path checks prevent accidental writes
-into the checkout under the trusted-workflow model; they are not same-UID or adversarial-filesystem
-isolation. This command produces mathematical ground truth only: never candidate results, policy,
-localization rates, a verdict, or evidence for the detection and localization criteria.
-
-An already-published tree can be checked without regenerating fixtures or opening the fixture
-store:
-
-```sh
-cargo run --locked --bin inferspec -- verify-ground-truth \
-  --artifacts /absolute/path/to/inferspec-ground-truth
-```
-
-The verifier accepts only the exact manifest/ordinal/five-artifact inventory, rejects symlinks and
-non-regular entries, bounds every read, parses strict canonical JSON, and checks every detached
-artifact against the manifest. On success it emits the verified manifest bytes exactly, without a
-trailing newline. This is a read-only integrity check under the same trusted-workflow filesystem
-model; it does not re-establish replay-derived `evaluated_positions` or any candidate result.
-
-## Reproducible Rust build evidence
-
-The source-controlled launcher below is the only build-evidence path for the Rust ISA settings. It
-rejects ambient Rust compiler and target-flag overrides before Cargo starts, runs fixed locked root
-and Candle requests, and leaves its JSON report in a temporary directory:
-
-```sh
-python3 tools/w1_1a_rust_isa_evidence.py
-```
-
-The accepted Candle exception is available only on the reviewed Apple AArch64 host and target,
-with the accepted lockfile bytes and positive FP16 capability probe. The launcher records generic,
-feature-free host-support compilation and target-only `+fp16` compilation separately. Direct Cargo
-commands are not build evidence.
-
-The retained generic-only Candle control is a fixed negative control, not positive evidence. It
-must fail with the expected `fullfp16` diagnostic:
-
-```sh
-python3 tools/w1_1a_rust_isa_evidence.py --candle-generic-control
-```
-
-## Terms used in the design records
-
-The records under `decisions/` use short internal labels. The ones a reader is most likely to meet:
-
-- **Gate A**: the first milestone, with the nine acceptance criteria summarized under Status.
+- **Gate A**: the first milestone, with the nine acceptance criteria under Status.
 - **F-06, F-09, F-10**: numbered design records. F-06 is the independent validator, F-09 the
-  observation interface, F-10 the comparison policy and the controls that must precede it.
+  observation interface, F-10 the comparison policy and the controls that must come before it.
 - **W1.P calibration**: the preregistered, fixed roster of runs (same-engine repeats, constructed
-  controls, and the five cross-implementation cases above) that measures run-to-run differences
+  controls and the five cross-implementation cases above) that measures run-to-run differences
   before any tolerance is proposed.
 - **WP-nn**: numbered work packages in `GATE_A_EXECUTION_PLAN.md`.
-- **DV-01, DV-02**: protocols for a planned interview study and a historical-bug study, used to
-  test whether the tool answers a real need. Both are drafts and no part of either has been run.
+- **DV-01, DV-02**: draft protocols for a planned interview study and a historical-bug study, to test
+  whether the tool answers a real need. Neither has been run.
 - **L0 to L6**: the plan's ladder of success levels, from "mechanically sound" (L0) to a commercial
   service (L6). The only committed target is L3: one new, maintainer-confirmed engine bug reduced
   to a small reproducer.
 - **Keystone**: the second engine that must be buildable and comparable before the comparison
   policy can be revisited.
 
+</details>
+
 ## License
 
-InferSpec is released under the Apache License, Version 2.0. See [LICENSE](LICENSE).
+Apache License 2.0. See [LICENSE](LICENSE).
