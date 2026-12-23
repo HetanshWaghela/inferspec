@@ -23,3 +23,14 @@ __pycache__/
 
 # The untracked session baton is machine-local scratch, never repository content.
 /HANDOFF.md
+
+# Model weights and fixture-bundle payloads are generated outside the checkout and never committed.
+*.safetensors
+*.gguf
+source-weights.bin
+
+# Credentials and local environment files.
+.env
+.env.*
+*.pem
+*.key
