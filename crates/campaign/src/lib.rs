@@ -42,7 +42,7 @@
 //!   [`inferspec_schema::EarliestObservable`] from
 //!   `crates/schema/src/fault_ground_truth.rs`.
 //!
-//! See the work-package prompt and `GATE_A_EXECUTION_PLAN.md` §WP-08 for the
+//! See `GATE_A_EXECUTION_PLAN.md` §WP-08 for the
 //! governing hierarchy and the preserved scientific invariants.
 
 pub mod case_result;

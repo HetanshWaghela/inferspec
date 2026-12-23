@@ -1,11 +1,11 @@
 # InferSpec Gate A execution plan
 
-- **Status:** implementation handoff; subordinate to accepted repository decisions
+- **Status:** implementation plan; subordinate to accepted repository decisions
 - **Prepared:** 2026-08-25
 - **Baseline:** `2eda9ab83a2c0c0e29525b3cae80f55b1aa2549f`
 - **Disposition:** `NARROW` — finish the scientific execution surface before extending provenance
 - **Primary outcome:** satisfy the remaining Gate A evidence items without weakening F-10
-- **Audience:** implementation agents, reviewers, and the human decision owner
+- **Audience:** contributors, reviewers, and the human decision owner
 
 ## 0. Authority, scope, and nonclaims
 
@@ -22,7 +22,7 @@ This document turns the accepted design into executable work packages. It does n
    - `w2-generation-ground-truth-binding.md`.
 
 If this plan conflicts with an accepted record, the accepted record wins and implementation stops
-until the discrepancy is recorded. A cheap implementation agent must not “resolve” a scientific or
+until the discrepancy is recorded. An implementer must not “resolve” a scientific or
 governance ambiguity by inventing a threshold, changing a roster, or weakening an invariant.
 
 This plan does **not**:
@@ -84,7 +84,7 @@ Known defects in the uncommitted calibration work are mandatory inputs to WP-01:
 5. derived relations, metrics, and mechanics claims can still be supplied by a caller; and
 6. the current exclusion entry cannot identify which exact roster workload slot was excluded.
 
-No implementation agent may discard or overwrite these dirty files. First inspect the actual diff.
+No implementer may discard or overwrite these dirty files. First inspect the actual diff.
 
 ## 3. Research synthesis and design consequences
 
@@ -339,7 +339,7 @@ The fast screen may save cost, but only the full predicate can accept a transfor
 ## 7. Work packages
 
 Each work package is intentionally sized for one implementation session and one independent review
-session. Do not combine packages merely to reduce prompt overhead.
+session. Do not combine packages merely to save review overhead.
 
 ### WP-00 — protect and rebaseline
 
@@ -347,13 +347,13 @@ session. Do not combine packages merely to reduce prompt overhead.
 
 **Work:**
 
-1. Read `AGENTS.md`/`CLAUDE.md` if present and all governing records named in §0.
+1. Read any contributor guidance in the repository and all governing records named in §0.
 2. Record `git status --short --branch`, HEAD, remote divergence, toolchain versions, and the exact
    current diff.
 3. Identify user-owned changes and do not overwrite them.
 4. Run focused calibration tests, format check, and clippy to reproduce the stated baseline.
-5. Update `HANDOFF.md` only after substantive implementation; its current Revision 11 content is
-   stale. Do not let it supersede accepted decisions.
+5. Treat any informal status notes as stale until re-verified. Do not let them supersede accepted
+   decisions.
 
 **Acceptance:** a concise baseline report names every failing command and no source change occurs.
 
@@ -808,8 +808,8 @@ produce non-verdict evidence before WP-06; unavailable pair prerequisites remain
 This does not authorize a production policy or bypass trusted replay at later verdict/reduction
 entry points.
 
-For cheap-model execution, use sequential packages. Independent human decisions WP-05 and the F-10
-successor can progress while code is reviewed, but two writing agents must never edit the same file.
+Use sequential packages. Independent human decisions WP-05 and the F-10 successor can progress
+while code is reviewed, but two contributors must never edit the same file in parallel.
 
 ## 9. Test and validation strategy
 
@@ -827,7 +827,7 @@ successor can progress while code is reviewed, but two writing agents must never
 
 ### 9.2 Required repository gates
 
-Run focused commands during a package, then before handoff run:
+Run focused commands during a package, then before requesting review run:
 
 ```sh
 cargo fmt --all --check
@@ -980,7 +980,7 @@ Only after Gate A review:
 - **Reducer validity:** generator choices and dependency reconstruction replace byte deletion.
 - **Infrastructure semantics:** three-valued outcomes prevent false minimization.
 - **Future-proofing:** extension regimes get new versions, not ambiguous optional fields in v0.
-- **Cheap-model suitability:** packages have ownership, prerequisites, tests, acceptance, and stop
+- **Package structure:** packages have ownership, prerequisites, tests, acceptance, and stop
   rules and are intended to run sequentially.
 
 ### 16.2 Deliberate corrections to tempting but inconsistent approaches
@@ -998,8 +998,8 @@ Only after Gate A review:
    `Unresolved` is terminal for that proposal.
 6. Calling a reduced choice sequence globally minimal would be unprovable. The claim is only a
    fixed point under a named transform order.
-7. Using a cheap LLM to select policy would violate the human review boundary. Implementation and
-   policy acceptance are separate prompts and actors.
+7. Delegating policy selection to the implementer would violate the human review boundary.
+   Implementation and policy acceptance are separate steps with separate owners.
 
 ### 16.3 Remaining decision dependencies, not plan defects
 

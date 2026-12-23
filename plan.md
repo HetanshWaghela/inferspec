@@ -73,9 +73,9 @@ Consequences:
 - no suppression, silent re-pin, or patched-as-stock identity is allowed;
 - the old W4 historical demonstration cannot proceed and, independently, belongs to Phase B.
 
-### 1.3 Research conclusions carried forward from the Claude planning session
+### 1.3 Research conclusions carried forward from the earlier planning review
 
-The 2026-07-25 Claude session and its adversarial audits produced useful constraints that survive
+The 2026-07-25 planning review and its adversarial audits produced useful constraints that survive
 the scope correction:
 
 1. **Exact-match boundary.** Token exactness is a legitimate verdict only when two runs share a

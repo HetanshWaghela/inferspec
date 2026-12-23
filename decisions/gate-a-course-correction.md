@@ -274,9 +274,9 @@ anchored in a transparency log. The adjacent critique, that the controlled-build
 
 Freeze `crates/provenance`, `crates/closure`, and `tools/w1_1b_controlled_build.py` at `268f08c`.
 
-`HANDOFF.md` names **three** next steps. Their disposition under this proposal:
+The previous status notes named **three** next steps. Their disposition under this proposal:
 
-| HANDOFF next step | Disposition |
+| Previous next step | Disposition |
 |---|---|
 | 1. Shared-cache component identity successor | **Already complete** at `268f08c`. `admission.rs` accepts `ClosureStatus::CacheResident`. Keep as-is. |
 | 2. Candle native-component proof design (`NativeToolchain` / `NativeIsa`) | **PAUSED.** Do not begin. |
@@ -302,7 +302,7 @@ Prepare and send an upstream report of the b10107 graph-size undefined behaviour
 `ggml/src/ggml.c:7305` (non-zero offset applied to null pointer, exit 134 under unsuppressed
 halt-on-first-error UBSan).
 
-Constraints, following from `decisions/` and the project's standing outreach rules:
+Constraints, following from `decisions/` and the project's disclosure rules:
 
 - **Choose the channel before writing.** This is memory-unsafety-adjacent undefined behaviour
   reachable at runtime. Check whether the upstream project publishes a `SECURITY.md` or a private
