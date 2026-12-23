@@ -89,8 +89,15 @@ Prerequisites:
 - Python 3.9 or newer for the independent validator and the research tooling. Set
   `INFERSPEC_PYTHON` if the interpreter is not available as `python3` or `python`.
 - `cargo-deny` for the dependency-policy check.
-- For the llama.cpp adapter only: clone with submodules (`git clone --recurse-submodules`) and have
-  `clang`, `cmake` and `ninja` installed. The root workspace does not build llama.cpp or Candle.
+- For the llama.cpp adapter only: `clang`, `cmake` and `ninja`. The root workspace does not build
+  llama.cpp or Candle.
+
+Clone with submodules, because the llama.cpp sources are a pinned submodule:
+
+```sh
+git clone --recurse-submodules https://github.com/HetanshWaghela/inferspec
+cd inferspec
+```
 
 Quality gates. These are the checks CI runs:
 
@@ -143,7 +150,7 @@ fixture bundles.
 | `validators/v0` | Independent Python validator for the reference's golden cases |
 | `research/product-validation` | Draft protocols and an offline validator for a planned interview study and a historical-bug study. Nothing has been run |
 | `tools/`, `xtask/` | Build-evidence launchers and repository maintenance tasks |
-| `docs/dev/` | Maintainer tooling (agent prompt template), not part of the harness |
+| `docs/history-rewrite.md` | Note on a 2026-12-23 history rewrite, with a table mapping old commit IDs to new ones |
 
 Design documents: [`inferspec_final_flexible_plan.md`](inferspec_final_flexible_plan.md) is the
 governing plan (what success means, non-goals, acceptance criteria). [`plan.md`](plan.md) sequences
@@ -245,3 +252,7 @@ The records under `decisions/` use short internal labels. The ones a reader is m
   to a small reproducer.
 - **Keystone**: the second engine that must be buildable and comparable before the comparison
   policy can be revisited.
+
+## License
+
+InferSpec is released under the Apache License, Version 2.0. See [LICENSE](LICENSE).
